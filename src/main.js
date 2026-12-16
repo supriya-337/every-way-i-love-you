@@ -19,6 +19,7 @@ const dom = {
   replay: document.querySelector("#replay"),
   live: document.querySelector("#live"),
   title: document.querySelector("#page-title"),
+  heading: document.querySelector("#page-heading"),
   description: document.querySelector('meta[name="description"]'),
   ogTitle: document.querySelector('meta[property="og:title"]'),
   ogDescription: document.querySelector('meta[property="og:description"]'),
@@ -50,6 +51,7 @@ const REDUCED_END_OFFSETS = [0, 1.55, 3.1, 4.25];
 function setMeta() {
   document.title = config.title;
   dom.title.textContent = config.title;
+  dom.heading.textContent = config.title;
   dom.description.setAttribute("content", config.description);
   dom.ogTitle.setAttribute("content", config.title);
   dom.ogDescription.setAttribute("content", config.description);
@@ -355,6 +357,18 @@ async function boot() {
 
   gsap.ticker.add(frame);
   revealGate();
+
+  // Development-only probe used by the browser QA scripts. Vite strips it
+  // from production builds.
+  if (import.meta.env.DEV) {
+    window.__piece = {
+      scene,
+      sound,
+      get master() {
+        return master;
+      },
+    };
+  }
 }
 
 dom.gate.addEventListener("click", () => {
