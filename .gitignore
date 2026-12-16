@@ -1,0 +1,8 @@
+node_modules
+dist
+.vercel
+.tmp-skills
+.opencode
+.impeccable
+*.local
+.DS_Store
