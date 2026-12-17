@@ -1,6 +1,8 @@
 import gsap from "gsap";
 import { config } from "./config.js";
 
+const DEFAULT_SRC = "/music.mp3";
+
 /**
  * Tries the optional /music.mp3 first. If there is no file (or it cannot
  * play), a small generative pad takes over. All audio starts on a gesture.
@@ -24,7 +26,12 @@ export class Soundtrack {
    * user-gesture window.
    */
   async preflight() {
-    if (!config.audio.src) return;
+    const src = config.audio.src;
+    if (!src) return;
+    // The default file is detected when the bundle is built. If it is absent,
+    // skip the probe so production never logs a 404 for it. A custom URL, or
+    // dev where the missing file is answered by the SPA fallback, still probes.
+    if (src === DEFAULT_SRC && !__MUSIC_FILE__ && !import.meta.env.DEV) return;
     try {
       const response = await fetch(config.audio.src, {
         method: "HEAD",

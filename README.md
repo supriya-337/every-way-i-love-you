@@ -53,9 +53,10 @@ swap a phrase, change its `text`; keep the `id` if it is one of your
 
 ### Music
 
-- **With a file:** drop an MP3 at `public/music.mp3`. Before the gate appears,
-  the app checks that it exists and is served as audio. If so, the file loops
-  and fades in from the tap.
+- **With a file:** drop an MP3 at `public/music.mp3`. The build (or dev server
+  start) detects the file, and before the gate appears the app confirms it is
+  served as audio. If so, the file loops and fades in from the tap. Restart
+  `npm run dev` after adding the file so the dev server notices it.
 - **Without a file:** nothing 404s. The app silently starts its generative
   Web Audio pad instead: a warm, slowly breathing chord (D major, five voices,
   a detuned triangle, a low-pass filter, and a synthetic reverb tail).
