@@ -680,7 +680,8 @@ export class Scene {
       1,
     );
     const whirl = easeInOutSine(whirlRaw);
-    const presence = gather * (1 - smoothstep(0.08, 0.9, whirlRaw));
+    // When the rose lets go it dims slowly rather than spinning away.
+    const presence = gather * (1 - smoothstep(0.06, 0.8, whirlRaw));
     const bloomRaw = clamp(
       (time - timings.bloomStart) /
         Math.max(0.01, timings.bloomEnd - timings.bloomStart),
@@ -688,18 +689,21 @@ export class Scene {
       1,
     );
     const bloomP = easeInOutSine(bloomRaw);
-    const spin = easeOutCubic(whirlRaw) * 1.35;
+    // Only a slow quarter-turn of drift when the flower releases, never a
+    // whip-spin.
+    const turn = easeInOutSine(whirlRaw) * 0.16;
     const yaw =
       0.15 * Math.sin(time * 0.31) +
       0.045 * Math.sin(time * 0.77) +
-      spin;
+      turn;
     const breath =
       1 +
       config.rose.breath *
         Math.sin(time * config.rose.breathSpeed) *
         gather *
-        (1 - whirlRaw * 0.5);
-    const scale = breath * (1 + whirlRaw * 0.08);
+        (1 - whirlRaw * 0.4);
+    // A soft breath outward as it fades, like a held breath let go.
+    const scale = breath * (1 + easeInOutSine(whirlRaw) * 0.045);
     const pitch = lerp(
       config.rose.cameraPitchBud ?? 0.18,
       config.rose.cameraPitch,
@@ -1008,9 +1012,14 @@ export class Scene {
   }
 
   #drawWords(time, state) {
-    const context = this.context;
     const timings = config.timings;
     const bloomP = state ? state.bloomP : 0;
+    const whirlRaw = clamp(
+      (time - timings.whirlStart) /
+        Math.max(0.01, timings.whirlEnd - timings.whirlStart),
+      0,
+      1,
+    );
 
     for (const word of this.words) {
       if (!word.target) continue;
@@ -1023,189 +1032,129 @@ export class Scene {
       );
       if (reveal <= 0) continue;
 
-      const target = word.target;
-      const visible = word.special || target.ambient;
-      // The declarations of love wait in the drift while the bud closes, then
-      // land on the petals as the flower opens, where they can be read.
-      const gatherStartAt = word.special
-        ? timings.bloomStart -
-          0.2 +
-          word.gatherDelay * (timings.bloomEnd - timings.bloomStart - 3.4)
-        : timings.gatherStart +
-          word.gatherDelay * (timings.gatherEnd - timings.gatherStart - 4.4);
-      const gatherDuration = Math.max(
-        1.7,
-        word.special
-          ? timings.bloomEnd -
-              timings.bloomStart -
-              0.4 -
-              word.gatherDelay * 2.4
-          : timings.gatherEnd - timings.gatherStart - 0.3 - word.gatherDelay * 3.2,
+      if (word.special && time >= timings.bloomStart) {
+        this.#drawDeclaration(word, time, bloomP, whirlRaw);
+      } else {
+        this.#drawPassingWord(word, time, reveal);
+      }
+    }
+  }
+
+  /**
+   * A phrase in the drift. It floats until the gather begins, then follows a
+   * slow inward curl and is taken into the bud at its rim — it fades into the
+   * rose rather than piling up in the middle. Once absorbed it is not drawn
+   * again; the rose itself carries the words from then on.
+   */
+  #drawPassingWord(word, time, reveal) {
+    const timings = config.timings;
+    const gatherStartAt = timings.gatherStart + 0.15 + word.gatherDelay * 2.9;
+    const gatherDuration = 3.1 + word.curveAmount * 0.9;
+    const gatherP = easeInOutSine(
+      clamp((time - gatherStartAt) / gatherDuration, 0, 1),
+    );
+    if (gatherP >= 1) return;
+
+    const drift = this.#driftPosition(word, time);
+    let x = drift.x;
+    let y = drift.y;
+    let angle = word.driftRot + Math.sin(time * 0.19 + word.driftPhase) * 0.035;
+    let size = word.driftSize;
+    let alpha = word.driftAlpha * reveal;
+
+    if (gatherP > 0) {
+      const dx = drift.x - this.cx;
+      const dy = drift.y - this.cy;
+      const startR = Math.hypot(dx, dy) || 1;
+      const rimR = this.R * 0.5;
+      // The angle turns as the radius closes, so each phrase curls into the
+      // bud on a spiral instead of cutting a straight line across the frame.
+      const theta =
+        Math.atan2(dy, dx) +
+        word.curveSide * gatherP * (0.55 + word.curveAmount);
+      const radius = lerp(startR, rimR, gatherP);
+      x = this.cx + Math.cos(theta) * radius;
+      y = this.cy + Math.sin(theta) * radius;
+      angle = lerpAngle(
+        angle,
+        word.driftRot * 0.45 + word.curveSide * 0.24,
+        gatherP,
       );
-      const gatherP = easeInOutSine(
-        clamp((time - gatherStartAt) / gatherDuration, 0, 1),
-      );
+      size *= lerp(1, 0.7, gatherP);
+      alpha *= 1 - smoothstep(0.5, 0.96, gatherP);
+    }
+    if (alpha <= 0.002) return;
 
-      const drift = this.#driftPosition(word, time);
-      let x = drift.x;
-      let y = drift.y;
-      let angle =
-        word.driftRot + Math.sin(time * 0.19 + word.driftPhase) * 0.035;
-      let size = word.driftSize;
-      let driftAlpha = word.driftAlpha * reveal;
-      let targetAlpha = 0;
-      let settleShimmer = 0;
+    const context = this.context;
+    context.save();
+    context.translate(x, y);
+    context.rotate(angle);
+    this.#paintWord(
+      word,
+      word.special ? "gold" : word.driftRole,
+      alpha,
+      size,
+    );
+    context.restore();
+  }
 
-      const bloomSize = word.special
-        ? lerp(0.6, 1, bloomP)
-        : lerp(0.78, 1, bloomP);
+  /**
+   * A featured declaration. During the bloom it is printed onto its petal as
+   * that petal opens (no flying in from the margins), breathes gently while
+   * the flower is open, and when the rose lets go it lifts straight up off
+   * the petal, slows, and fades like breath on the air.
+   */
+  #drawDeclaration(word, time, bloomP, whirlRaw) {
+    const timings = config.timings;
+    const context = this.context;
+    const seat = this.#sampleSeat(word.target, true);
+    const petalT = clamp(word.target.petalT, 0, 1);
+    // Outer guards open first, so their words print first; the tight heart
+    // last.
+    const printAt = 0.2 + (1 - petalT) * 0.46;
+    const printP = smoothstep(printAt, printAt + 0.28, bloomP);
+    if (printP <= 0.002) return;
 
-      if (gatherP > 0) {
-        const seat = this.#sampleSeat(target, word.special);
-        const tx = seat.x;
-        const ty = seat.y;
-        const startX = drift.x;
-        const startY = drift.y;
-        const dx = tx - startX;
-        const dy = ty - startY;
-        const distance = Math.hypot(dx, dy) || 1;
-        const perpX = -dy / distance;
-        const perpY = dx / distance;
-        const bend =
-          word.curveSide *
-          Math.min(190, distance * word.curveAmount) *
-          Math.sin(Math.PI * gatherP);
-        const controlX = (startX + tx) / 2 + perpX * bend;
-        const controlY = (startY + ty) / 2 + perpY * bend;
-        const inverse = 1 - gatherP;
+    const breathe = 0.92 + 0.08 * Math.sin(time * 0.72 + word.driftPhase);
+    let alpha = config.words.featuredAlpha * printP * breathe;
+    let size =
+      word.targetSize * seat.scale * lerp(0.82, 1, easeOutCubic(printP));
+    let x = seat.x;
+    let y = seat.y;
+    let angle = seat.angle;
+    let lift = 0;
 
-        x =
-          inverse * inverse * startX +
-          2 * inverse * gatherP * controlX +
-          gatherP * gatherP * tx;
-        y =
-          inverse * inverse * startY +
-          2 * inverse * gatherP * controlY +
-          gatherP * gatherP * ty;
-        angle = lerpAngle(angle, seat.angle, easeOutCubic(gatherP));
-
-        const seatSize = word.targetSize * seat.scale * bloomSize;
-        size = lerp(word.driftSize, seatSize, gatherP);
-        driftAlpha = word.driftAlpha * reveal * (1 - gatherP);
-        const landFade = visible ? 1 : 1 - smoothstep(0.68, 0.97, gatherP);
-        targetAlpha =
-          roseAlpha(word, target, bloomP) * landFade * gatherP * reveal;
-
-        const finishAt = gatherStartAt + gatherDuration;
-        settleShimmer =
-          smoothstep(0.9, 1, gatherP) *
-          (1 - smoothstep(finishAt, finishAt + 0.7, time));
+    if (time > timings.whirlStart) {
+      const liftStart = timings.whirlStart + 0.1 + word.gatherDelay * 1.3;
+      lift = clamp((time - liftStart) / 2.8, 0, 1);
+      if (lift > 0) {
+        const ease = easeInOutSine(lift);
+        y -= ease * this.R * (0.68 + 0.26 * word.depth);
+        x +=
+          (seat.x - this.cx) * ease * 0.14 +
+          Math.sin(lift * 2.1 + word.driftPhase) * 10 * ease;
+        angle += Math.sin(time * 0.5 + word.driftPhase) * 0.05 * ease;
+        size *= lerp(1, 1.07, ease);
+        alpha *= 1 - smoothstep(0.2, 1, lift);
       }
+      if (lift >= 1) return;
+    }
+    if (alpha <= 0.002) return;
 
-      if (gatherP >= 0.999) {
-        const seat = this.#sampleSeat(target, word.special);
-        x = seat.x;
-        y = seat.y;
-        size = word.targetSize * seat.scale * bloomSize;
-        angle = seat.angle;
-        driftAlpha = 0;
-        targetAlpha = visible
-          ? roseAlpha(word, target, bloomP) * reveal
-          : 0;
-      }
+    context.save();
+    context.translate(x, y);
+    context.rotate(angle);
+    this.#paintWord(word, "gold", alpha, size, true);
+    context.restore();
 
-      if (time > timings.whirlStart) {
-        const spiral = this.#whirlAmount(time, target);
-        if (spiral.p > 0) {
-          const seat = this.#sampleSeat(target, word.special);
-          if (!visible) {
-            // The words absorbed by the petals return as the flower lets go.
-            const materialize = smoothstep(0.0, 0.3, spiral.p);
-            targetAlpha = Math.max(
-              targetAlpha,
-              0.46 * reveal * materialize,
-            );
-            if (targetAlpha > 0.002) {
-              size = word.targetSize * 0.82 * bloomSize;
-              angle = seat.angle;
-            }
-          }
-          const spin =
-            Math.pow(spiral.p, 1.65) *
-            (2.1 + target.petalT * 4.4) *
-            Math.PI;
-          const baseRadius =
-            Math.hypot(seat.x - this.cx, seat.y - this.cy) || this.R * 0.3;
-          const radius =
-            baseRadius *
-            (1 + Math.pow(spiral.p, 1.5) * (1.65 + target.petalT * 0.9));
-          const flow = fbm2(
-            target.theta * 1.7 + time * 0.07,
-            target.petalT * 4.2 - time * 0.045,
-            2,
-          );
-          const baseAngle = Math.atan2(seat.y - this.cy, seat.x - this.cx);
-          const angleSpiral = baseAngle + spin + (flow - 0.5) * 0.65;
-          const turbulence = Math.pow(spiral.p, 1.2) * this.R * 0.07;
-          x =
-            this.cx +
-            Math.cos(angleSpiral) * radius +
-            (flow - 0.5) * turbulence;
-          y =
-            this.cy +
-            Math.sin(angleSpiral) * radius +
-            (fbm2(target.petalT * 7 + 4, time * 0.05, 2) - 0.5) *
-              turbulence;
-          angle += spin * 0.55 + (flow - 0.5) * 0.8;
-          const whirlScale = 1 - Math.pow(spiral.p, 1.15) * 0.84;
-          const whirlAlpha = 1 - smoothstep(0.25, 0.95, spiral.p);
-          size *= whirlScale;
-          driftAlpha *= whirlAlpha;
-          targetAlpha *= whirlAlpha;
-          settleShimmer = 0;
-        }
-      }
-
-      const alpha = Math.max(driftAlpha, targetAlpha);
-      if (alpha <= 0.002) continue;
-
-      context.save();
-      context.translate(x, y);
-      context.rotate(angle);
-
-      if (driftAlpha > 0.002) {
-        this.#paintWord(
-          word,
-          word.special ? "gold" : word.driftRole,
-          driftAlpha,
-          size,
-        );
-      }
-      if (targetAlpha > 0.002) {
-        this.#paintWord(
-          word,
-          word.special ? "gold" : target.color,
-          targetAlpha,
-          size,
-          word.special,
-        );
-      }
-      context.restore();
-
-      if (settleShimmer > 0.01) {
-        this.#drawShimmer(x, y, settleShimmer, word.special);
-      }
-
-      // The declarations of love carry their own small halo once they are on
-      // the flower, so they stay legible against the velvet petals.
-      if (word.special && targetAlpha > 0.02) {
-        this.#drawShimmer(
-          x,
-          y,
-          0.32 + 0.16 * Math.sin(time * 0.9 + word.driftPhase),
-          true,
-        );
-      }
+    // A soft flare as the line settles onto its petal, then a small halo that
+    // keeps it legible against the velvet petals.
+    const glow =
+      (1 - printP) * printP * 2.4 +
+      printP * (0.26 + 0.1 * Math.sin(time * 0.9 + word.driftPhase));
+    const glowOut = glow * (1 - smoothstep(0.1, 0.8, lift));
+    if (glowOut > 0.012) {
+      this.#drawShimmer(x, y, glowOut, true);
     }
   }
 
@@ -1300,17 +1249,6 @@ export class Scene {
     };
   }
 
-  #whirlAmount(time, target) {
-    const { whirlStart, whirlEnd } = config.timings;
-    const w = clamp((time - whirlStart) / (whirlEnd - whirlStart), 0, 1);
-    const centerLag = (1 - clamp(target.petalT, 0, 1)) * 0.24;
-    const start = 0.04 + centerLag;
-    return {
-      p: easeOutCubic(clamp((w - start) / Math.max(0.05, 1 - start), 0, 1)),
-      w,
-    };
-  }
-
   #drawWhirlDust(time) {
     const { whirlStart, whirlEnd } = config.timings;
     if (time < whirlStart - 0.2 || time > whirlEnd + 4) return;
@@ -1327,23 +1265,29 @@ export class Scene {
         clamp((w - particle.delay) / Math.max(0.08, 1 - particle.delay), 0, 1),
       );
       if (local <= 0) continue;
+      // The dust rises and spreads gently from the rose instead of whipping
+      // round it.
       const angle =
         particle.angle +
-        Math.pow(local, 1.35) * particle.spin * TAU +
-        Math.sin(time * 0.12 + particle.phase) * 0.28;
+        Math.pow(local, 1.2) * particle.spin * TAU * 0.32 +
+        Math.sin(time * 0.12 + particle.phase) * 0.2;
       const radius =
         this.R *
         particle.radius *
-        (1 + Math.pow(local, 1.2) * (1.55 + particle.spin * 0.4));
+        (1 + Math.pow(local, 1.2) * (0.62 + particle.spin * 0.32));
       const turbulence =
         Math.sin(time * 0.17 + particle.phase) * this.R * 0.018 * local;
       const x = this.cx + Math.cos(angle) * radius + turbulence;
-      const y = this.cy + Math.sin(angle) * radius + turbulence * 0.65;
+      const y =
+        this.cy +
+        Math.sin(angle) * radius +
+        turbulence * 0.65 -
+        Math.pow(local, 1.4) * this.R * 0.2;
       const fade =
-        (1 - smoothstep(0.34, 1, local)) *
-        (1 - smoothstep(whirlEnd, whirlEnd + 4, time));
-      const alpha = fade * (0.16 + particle.size * 0.3);
-      const size = particle.size * (1.4 + local * 2.1);
+        (1 - smoothstep(0.3, 1, local)) *
+        (1 - smoothstep(whirlEnd, whirlEnd + 3.5, time));
+      const alpha = fade * (0.14 + particle.size * 0.24);
+      const size = particle.size * (1.3 + local * 1.8);
       context.globalAlpha = alpha;
       context.drawImage(
         this.dots[particle.color],

@@ -4,10 +4,10 @@ A quiet, cinematic second-anniversary piece. A hundred and sixty-three ways to
 say “I love you”, from twenty-nine writing systems, drift across a dark room,
 gather into a closed rosebud, bloom into a layered three-dimensional rose made
 entirely of sentences — every petal is written with the phrases and clipped by
-its outline, like ASCII art — then whirl away into dust and leave a short serif
-message, a date, and a live countdown. Ten gold “I love you”s and ten gold
-“मुझे तुमसे प्यार है”s land upright on the front petals while the rose is open,
-so she can read every one.
+its outline, like ASCII art — then let go into rising dust and leave a short
+serif message, a date, and a live countdown. Ten gold “I love you”s and ten
+gold “मुझे तुमसे प्यार है”s are printed upright onto the front petals as the
+rose opens, so she can read every one, and lift away when it lets go.
 
 One full-screen Canvas 2D artwork, one GSAP master timeline (50 seconds), no
 UI framework, no WebGL, and no runtime dependency besides GSAP.
@@ -119,9 +119,12 @@ without waiting a minute. `?t=45` plays on into the finished end card.
 - **`src/main.js`** builds the GSAP master timeline, wires the gate, sound
   control, end card, counter, and replay, pauses on tab hide, and runs the
   frame loop through `gsap.ticker`.
-- **`src/scene.js`** draws one frame per tick: a low glow, a barely-there petal
-  wash, whirl dust, the words, and ambient motes. The words are pre-rendered
-  sprites, not `fillText` calls per frame.
+- **`src/scene.js`** draws one frame per tick: a low glow, bokeh, the written
+  rose, the release dust, the gold declarations, and ambient motes. Passing
+  phrases drift, spiral gently into the bud and vanish there; the featured
+  declarations print onto their petals as the flower opens and lift off
+  upward when it lets go. The words are pre-rendered sprites, not `fillText`
+  calls per frame.
 - **`src/rose.js`** builds a procedural 3D rose: 48 petals (36 on phones)
   placed by the golden angle, each a cupped, rounded sheet sampled on a
   `(u, v)` grid, projected through a shallow perspective camera and painted
@@ -164,10 +167,10 @@ The normal timeline is 50 seconds. The labels are added from `config.timings`:
 | Label | Default time | What happens |
 | --- | --- | --- |
 | `drift` | 0 s | All 163 phrases fade in by ~6 s, then multiply toward 460 (desktop), 360 (tablet), or 280 (mobile) words |
-| `gather` | 7.5 s | The ambient words curve in toward the centre and form a closed, rounded bud by 14.5 s |
-| `rose` | 14.5 s | Closed bud held until 18 s; the gold declarations stay drifting |
-| `bloom` | 18 s | Petals open from the outside in until 25.6 s while the 20 gold phrases land upright on the front petals; full rose held until 29.5 s |
-| `whirl` | 29.5 s | Words spiral outward, shrink, and dissolve into dust by 36.5 s |
+| `gather` | 7.5 s | Each phrase curls inward and is absorbed at the bud's rim, fading into it; the closed, rounded bud is formed by 14.5 s |
+| `rose` | 14.5 s | Closed bud held alone until 18 s |
+| `bloom` | 18 s | Petals open from the outside in until 25.6 s; as each petal opens, its gold declaration is printed onto it upright (no flying in from the margins); full rose held until 29.5 s |
+| `whirl` | 29.5 s | The rose dims with a slow quarter-turn; the gold declarations lift straight up off their petals and fade while dust rises gently, all settled by 36.5 s |
 | `end` | 38 s | Dust settles; message, date, counter, and replay fade in from 39.2 s, last at 43.5 s |
 
 The end-card fade-in times are `timings.line1At`, `line2At`, `dateAt`,
