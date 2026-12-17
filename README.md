@@ -1,8 +1,9 @@
 # Every Way I Love You
 
-A quiet, cinematic second-anniversary piece. Forty ways to say “I love you” drift
-across a dark room, gather into a closed rosebud, bloom into a rose made of
-type, then whirl away into dust and leave a short serif message and a date.
+A quiet, cinematic second-anniversary piece. A hundred and sixty-three ways to
+say “I love you”, from twenty-nine writing systems, drift across a dark room,
+gather into a closed rosebud, bloom into a rose made of type, then whirl away
+into dust and leave a short serif message, a date, and a live countdown.
 
 One full-screen Canvas 2D artwork, one GSAP master timeline (~70 seconds), no
 UI framework, no WebGL, and no runtime dependency besides GSAP.
@@ -24,12 +25,16 @@ tested.
 
 ## Make it yours
 
-Everything adjustable lives in [`src/config.js`](src/config.js).
+Everything adjustable lives in [`src/config.js`](src/config.js). The shipped
+defaults are already personalised: the message addresses **madam sahiba**
+(Supriya Mandal), the date is **18 December 2024**, and the languages of home
+(English, Odia, Hindi, Bengali, Sanskrit, Punjabi) glow gold.
 
 | What | Where |
 | --- | --- |
 | The message, date, and replay label | `ending.line1`, `ending.line2`, `ending.date`, `ending.replay` |
-| The four phrases that glow gold | `featuredPhrases` (use any `id` from `PHRASES`) |
+| The anniversary counter | `anniversary` (month, day, start year, IST offset, labels) |
+| The phrases that glow gold | `featuredPhrases` (use any `id` from `PHRASES`) |
 | Page title, meta description, OG copy | `title`, `description` (and the matching tags in `index.html`) |
 | Gate wording | `gate.line`, `gate.preparationLine`, `gate.noteLabel` |
 | Phase timings | `timings` |
@@ -38,33 +43,59 @@ Everything adjustable lives in [`src/config.js`](src/config.js).
 | Rose shape, bud, petal layers | `rose` |
 | Music file, volume, fade-in | `audio` |
 
-The defaults are a placeholder for the two of you: edit `ending`, `date`, and
-`featuredPhrases` before you deploy. When the ending lines change length, the
-end card reflows on its own (`text-wrap: balance` and a width cap of 15–24
-characters).
+When the ending lines change length, the end card reflows on its own
+(`text-wrap: balance` and a width cap of 15–24 characters).
 
-### The forty phrases
+### The anniversary counter
 
-`PHRASES` holds the forty phrases, each with the typeface group that draws it
-(`script`) and its reading direction (`dir`). The original list stopped at
-thirty-seven, so Czech, Danish, and Afrikaans were added to reach forty. To
-swap a phrase, change its `text`; keep the `id` if it is one of your
-`featuredPhrases`.
+Under the date, the end card shows a live countdown computed from the viewer's
+clock in **IST (UTC+05:30, no daylight saving)** by `src/countdown.js`:
+
+- **Before 18 December:** `the day returns in` followed by the time left to
+  midnight at the start of the 18th, e.g. `12 days · 06 : 41 : 09`, or
+  `06 : 41 : 09` during the last day.
+- **On 18 December (IST):** switches to `today is the day` / `18 december`.
+- **From 00:00 on 19 December (IST):** retargets the next year's 18 December
+  and counts down again (`364 days · 00 : 00 : 00` and falling).
+
+It refreshes four times a second but only touches the DOM when a displayed
+value changes, so it never competes with the canvas loop. The ticking text is
+`aria-hidden`; the live region announces the count once when the card appears
+(“1 day to go.” / “Today is the day.”). All strings and the date live in
+`config.anniversary`.
+
+### The phrases
+
+`PHRASES` holds 163 phrases from around the world, each with the typeface group
+that draws it (`script`) and its reading direction (`dir`). There are 112 Latin
+phrases plus 28 other scripts: Cyrillic, Greek, Arabic (Arabic, Persian, Urdu,
+Pashto, Sorani Kurdish), Hebrew (Hebrew, Yiddish), Devanagari (Hindi, Marathi,
+Nepali, Sanskrit, Bhojpuri), Bengali (Bengali, Assamese), Odia, Gurmukhi,
+Gujarati, Tamil, Telugu, Kannada, Malayalam, Sinhala, Tibetan, Han (simplified
+and traditional), Japanese, Hangul, Thai, Lao, Khmer, Myanmar, Georgian,
+Armenian, Ethiopic, Cherokee, and Canadian Aboriginal syllabics.
+
+To swap or add a phrase, add `{ id, text, script, dir }` to `PHRASES`. Use an
+existing `script` (see `SCRIPT_FONTS` at the bottom of `config.js`) or add one
+with a Google Fonts family in its `google` field; fonts are fetched per script
+with `text=` so only the glyphs actually used are downloaded. Right-to-left
+languages need `dir: "rtl"`. Everything else — the drift, the bud, the rose,
+the whirl — re-balances automatically, because every phrase appears once in the
+drift before the word count multiplies.
 
 ### Music
 
-- **With a file:** drop an MP3 at `public/music.mp3`. The build (or dev server
-  start) detects the file, and before the gate appears the app confirms it is
-  served as audio. If so, the file loops and fades in from the tap. Restart
-  `npm run dev` after adding the file so the dev server notices it.
-- **Without a file:** nothing 404s. The app silently starts its generative
-  Web Audio pad instead: a warm, slowly breathing chord (D major, five voices,
-  a detuned triangle, a low-pass filter, and a synthetic reverb tail).
+- **With a file:** drop an MP3 at `public/music.mp3` (one is already there).
+  The build (or dev server start) detects the file, and before the gate appears
+  the app confirms it is served as audio. If so, the file loops and fades in
+  from the tap, and the sound control toggles it. Restart `npm run dev` after
+  swapping the file.
+- **Without a file:** nothing 404s. The build skips the probe, and the app
+  silently starts its generative Web Audio pad instead: a warm, slowly
+  breathing chord (D major, five voices, a detuned triangle, a low-pass filter,
+  and a synthetic reverb tail).
 - The round speaker control mutes and unmutes either source. `?skip` and
   `?t=` start muted; tapping the speaker unmutes and starts audio.
-
-If you prefer to ship no MP3 at all, leave `audio.src` empty (`""`) to skip the
-check entirely.
 
 ## URL parameters
 
@@ -81,8 +112,8 @@ without waiting a minute. `?t=63` plays on into the finished end card.
 ## How it works
 
 - **`src/main.js`** builds the GSAP master timeline, wires the gate, sound
-  control, end card, and replay, pauses on tab hide, and runs the frame loop
-  through `gsap.ticker`.
+  control, end card, counter, and replay, pauses on tab hide, and runs the
+  frame loop through `gsap.ticker`.
 - **`src/scene.js`** draws one frame per tick: a low glow, a barely-there petal
   wash, whirl dust, the words, and ambient motes. The words are pre-rendered
   sprites, not `fillText` calls per frame.
@@ -94,11 +125,14 @@ without waiting a minute. `?t=63` plays on into the finished end card.
   down. For the closed bud, the same words fold onto concentric egg-shaped
   wraps; only a share of each layer stays lit so the bud reads as a bud.
 - **`src/sprites.js`** renders each phrase once per colour role into an
-  offscreen canvas at 2x, sized from real text metrics.
-- **`src/fonts.js`** loads Cormorant Garamond and only the Google Noto Serif
-  subsets each script actually needs (via `text=`), waits for them with
-  timeouts, and skips any phrase whose glyphs failed to load rather than
-  showing tofu.
+  offscreen canvas at 2x, sized from real text metrics — 815 sprites for 163
+  phrases, all painted behind the gate before `tap to begin` appears (about two
+  seconds), so nothing is ever drawn lazily mid-animation.
+- **`src/fonts.js`** loads Cormorant Garamond and only the Google Noto subsets
+  each script actually needs (via `text=`), waits for them with timeouts, and
+  skips any phrase whose glyphs failed to load rather than showing tofu.
+- **`src/countdown.js`** is the pure IST anniversary-countdown maths described
+  above.
 - **`src/audio.js`** is the file-plus-pad soundtrack described above.
 - **`src/noise.js`** holds the seeded RNG, value noise/fbm, and easing helpers.
 
@@ -108,15 +142,15 @@ The normal timeline is 70 seconds. The labels are added from `config.timings`:
 
 | Label | Default time | What happens |
 | --- | --- | --- |
-| `drift` | 0 s | Forty phrases fade in one by one, then multiply toward 460 (desktop), 360 (tablet), or 280 (mobile) words |
+| `drift` | 0 s | All 163 phrases fade in by ~6 s, then multiply toward 460 (desktop), 360 (tablet), or 280 (mobile) words |
 | `gather` | 12 s | Words curve in toward the centre along individual arcs and settle with a brief shimmer |
 | `rose` | 26 s | Closed bud held until 32 s; the bud is woven from concentric wraps of script |
 | `bloom` | 32 s | Layers open from the inside out, finishing at 43 s; the full rose is held until 45.5 s |
 | `whirl` | 45.5 s | Words spiral outward, shrink, and dissolve into dust |
-| `end` | 58 s | Dust settles; the serif message, date, and replay control fade in from 59.6 s |
+| `end` | 58 s | Dust settles; message, date, counter, and replay fade in from 59.6 s |
 
-The end-card fade-in times are `timings.line1At`, `line2At`, `dateAt`, and
-`replayAt`, so you can retime them without touching `main.js`.
+The end-card fade-in times are `timings.line1At`, `line2At`, `dateAt`,
+`countAt`, and `replayAt`, so you can retime them without touching `main.js`.
 
 ### Behaviour worth knowing
 
@@ -143,36 +177,42 @@ The end-card fade-in times are `timings.line1At`, `line2At`, `dateAt`, and
 ```
 index.html          meta, gate, canvas, end card, noscript
 src/
-  main.js           timeline, UI, input, query params
-  config.js         every tunable and all forty phrases
+  main.js           timeline, UI, input, counter tick, query params
+  config.js         every tunable, all 163 phrases, script fonts
+  countdown.js      IST anniversary counter maths and formatting
   scene.js          Canvas 2D renderer
   rose.js           rose geometry, bud wraps, bloom interpolation
   sprites.js        pre-rendered word sprites
   fonts.js          subset font loading and tofu guard
   audio.js          /music.mp3 with generative pad fallback
   noise.js          seeded RNG, noise, easing
-  style.css         gate, chrome, end card, grain, vignette
+  style.css         gate, chrome, end card, counter, grain, vignette
 public/
   favicon.svg       rose mark
   og.jpg            1200x630 share image, captured at full bloom
-  music.mp3         optional; add your own
+  music.mp3         the song; loops and fades in from the tap
 vercel.json         static caching headers for mp3, woff2, svg, jpg
 ```
 
 `og.jpg` can be regenerated any time by opening `?t=44.6&pause` in a
 1200x630 viewport and capturing the canvas (the chrome hidden). The Open Graph
 URLs in `index.html` point at the live site
-(`https://madam-puce.vercel.app/og.jpg`); if you move to a custom domain, update
-`og:url`, `og:image`, `twitter:image`, and the canonical link to match.
+(`https://madam-ji-18.vercel.app/og.jpg`); if you move to a custom domain,
+update `og:url`, `og:image`, `twitter:image`, and the canonical link to match.
 
 ## Live
 
-<https://madam-puce.vercel.app/>
+<https://madam-ji-18.vercel.app/>
 
-That deployment was made with the Vercel CLI against the Vercel account for
-`dikhyantsatpathy@gmail.com`; the repository is
-<https://github.com/supriya-337/every-way-i-love-you>. Auto-deploy on push is
-not connected yet, so after an edit run `vercel deploy --prod`.
+A domain label cannot contain an underscore, so “madam_ji” is live as
+`madam-ji-18.vercel.app` (`madam-ji.vercel.app` and `madamji.vercel.app` were
+already taken). The repository is
+<https://github.com/supriya-337/every-way-i-love-you>.
+
+The deployment was made with the Vercel CLI against the Vercel account for
+`dikhyantsatpathy@gmail.com`. Auto-deploy on push is not connected yet, so
+after an edit run `vercel deploy --prod` (or connect the repo in the Vercel
+dashboard).
 
 ## Deploy to Vercel
 
@@ -182,19 +222,13 @@ functions are needed.
 
 ### Option A: Git (recommended)
 
-1. Create a repository on GitHub and push this folder:
-
-   ```bash
-   git remote add origin https://github.com/<you>/<repo>.git
-   git push -u origin main
-   ```
-
-2. Open [vercel.com/new](https://vercel.com/new) and import that repository
-   (for this repo: <https://vercel.com/new/import?s=https://github.com/supriya-337/every-way-i-love-you>).
+1. Push this folder to GitHub (already done for this repo).
+2. Open [vercel.com/new](https://vercel.com/new) and import the repository
+   (for this repo:
+   <https://vercel.com/new/import?s=https://github.com/supriya-337/every-way-i-love-you>).
 3. Accept the defaults Vercel detects: framework preset **Vite**, build command
    `npm run build`, output directory `dist`, install command `npm install`.
-4. Click **Deploy**. Every later push to the main branch redeploys
-   automatically.
+4. Click **Deploy**. Every later push to `master` redeploys automatically.
 
 ### Option B: CLI
 
@@ -211,16 +245,15 @@ files plus `vercel.json`.
 
 - Check the site on a phone with sound on: tap the gate, let the first few
   seconds play, and confirm the speaker control mutes and unmutes.
-- Run `/?skip` to check the end card and the replay button on a real device.
+- Run `/?skip` to check the end card, the counter, and the replay button on a
+  real device.
 - Share the link in a chat app once to confirm the OG image resolves; the head
-  tags already use the absolute `https://madam-puce.vercel.app/og.jpg`.
-- To use your own music, put the MP3 at `public/music.mp3`, push, and confirm
-  the file loads in the Network tab instead of the pad starting.
+  tags already use the absolute `https://madam-ji-18.vercel.app/og.jpg`.
 
 ## Notes
 
-- Fonts are loaded from Google Fonts (Cormorant Garamond and Noto Serif
-  subsets, all under the SIL Open Font License). If Google Fonts is blocked or
+- Fonts are loaded from Google Fonts (Cormorant Garamond and 28 Noto subsets
+  across 27 families, all under the SIL Open Font License). If Google Fonts is blocked or
   slow, the piece falls back to system serif faces for whatever loads and skips
   phrases whose glyphs never arrive rather than showing missing-glyph boxes.
 - All timings, counts, colours, and copy are in `src/config.js`; the README's

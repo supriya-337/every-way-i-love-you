@@ -436,10 +436,44 @@ button {
   visibility: hidden;
 }
 
+/* Live countdown to 18 December, IST. The label is the quiet line; the value
+   ticks once a second and switches to the next year on 19 December. */
+.end-count {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(0.3rem, 0.8vh, 0.5rem);
+  margin: clamp(1rem, 2.6vh, 1.7rem) 0 0;
+  visibility: hidden;
+}
+
+.end-count-label {
+  padding-left: 0.3em;
+  color: rgba(214, 178, 122, 0.8);
+  font-family: var(--display);
+  font-size: clamp(0.6rem, 0.3vw + 0.5rem, 0.7rem);
+  font-weight: 400;
+  letter-spacing: 0.3em;
+  line-height: 1.2;
+  text-shadow: 0 1px 18px rgba(7, 3, 4, 0.8);
+}
+
+.end-count-value {
+  color: rgba(242, 231, 221, 0.88);
+  font-family: var(--display);
+  font-size: clamp(1.02rem, 0.55vw + 0.86rem, 1.28rem);
+  font-weight: 400;
+  font-variant-numeric: lining-nums tabular-nums;
+  letter-spacing: 0.09em;
+  line-height: 1.1;
+  white-space: nowrap;
+  text-shadow: 0 1px 20px rgba(7, 3, 4, 0.82);
+}
+
 .replay {
   position: relative;
   display: inline-block;
-  margin-top: clamp(1.05rem, 2.7vh, 1.75rem);
+  margin-top: clamp(0.85rem, 2.2vh, 1.45rem);
   padding: 0.65rem 0.9rem;
   border: 0;
   background: transparent;
@@ -560,6 +594,16 @@ button {
     letter-spacing: 0.26em;
     padding-left: 0.26em;
   }
+
+  .end-count-label {
+    letter-spacing: 0.26em;
+    padding-left: 0.26em;
+  }
+
+  .end-count-value {
+    font-size: 1.06rem;
+    letter-spacing: 0.07em;
+  }
 }
 
 @media (max-width: 360px) {
@@ -569,6 +613,10 @@ button {
 
   .end-line-2 {
     font-size: 0.96rem;
+  }
+
+  .end-count-value {
+    font-size: 0.98rem;
   }
 }
 
@@ -590,11 +638,20 @@ button {
   }
 
   .end-date {
-    margin-top: 1rem;
+    margin-top: 0.9rem;
+  }
+
+  .end-count {
+    gap: 0.2rem;
+    margin-top: 0.65rem;
+  }
+
+  .end-count-value {
+    font-size: 0.98rem;
   }
 
   .replay {
-    margin-top: 0.6rem;
+    margin-top: 0.35rem;
   }
 }
 

@@ -101,6 +101,10 @@ export class Scene {
       introOrder: index,
     }));
     const words = [];
+    // Every language says hello once during the drift, whatever their number.
+    // With 40 phrases the stagger is the original 0.155 s; with 160+ all of
+    // them still land inside the first six seconds, then the drift multiplies.
+    const introStagger = Math.min(0.155, 5.9 / Math.max(1, unique.length));
 
     for (let i = 0; i < this.capacity; i += 1) {
       const isIntro = i < unique.length;
@@ -142,7 +146,7 @@ export class Scene {
         alphaJitter: rng(),
         angleJitter: (rng() - 0.5) * 0.1,
         revealAt: isIntro
-          ? unique[i].introOrder * 0.155 + rng() * 0.09
+          ? unique[i].introOrder * introStagger + rng() * 0.09
           : 6.35 + rng() * 4.35,
         revealDuration: 0.7 + rng() * 0.7,
         seed: rng() * 900 + 17,

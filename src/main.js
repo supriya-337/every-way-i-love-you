@@ -4,6 +4,11 @@ import { config, PHRASES } from "./config.js";
 import { prepareFonts } from "./fonts.js";
 import { Scene } from "./scene.js";
 import { Soundtrack } from "./audio.js";
+import {
+  anniversaryCountdown,
+  describeCountdown,
+  formatCountdown,
+} from "./countdown.js";
 
 const dom = {
   canvas: document.querySelector("#stage"),
@@ -16,6 +21,9 @@ const dom = {
   line1: document.querySelector("#end-line-1"),
   line2: document.querySelector("#end-line-2"),
   date: document.querySelector("#end-date"),
+  count: document.querySelector("#end-count"),
+  countLabel: document.querySelector("#end-count-label"),
+  countValue: document.querySelector("#end-count-value"),
   replay: document.querySelector("#replay"),
   live: document.querySelector("#live"),
   title: document.querySelector("#page-title"),
@@ -45,8 +53,9 @@ let frameAverage = 16.7;
 let qualityClock = 0;
 let wasPlaying = false;
 
-const END_CARD_DURATIONS = [1.7, 1.5, 1.2, 1.0];
-const REDUCED_END_OFFSETS = [0, 1.55, 3.1, 4.25];
+const END_CARD_DURATIONS = [1.7, 1.5, 1.2, 1.0, 0.9];
+const REDUCED_END_OFFSETS = [0, 1.55, 3.1, 4.25, 5.2];
+let counterKey = "";
 
 function setMeta() {
   document.title = config.title;
@@ -65,10 +74,29 @@ function fillCopy() {
   dom.line2.textContent = config.ending.line2;
   dom.date.textContent = config.ending.date;
   dom.replay.textContent = config.ending.replay;
+  updateCounter(true);
+}
+
+/**
+ * Refreshes the anniversary counter from the real clock in IST. Runs on a
+ * light interval and only touches the DOM when a displayed value changes.
+ */
+function updateCounter(force = false) {
+  const count = anniversaryCountdown(new Date(), config.anniversary);
+  const key = `${count.mode}:${count.year}:${count.days}:${count.hours}:${count.minutes}:${count.seconds}`;
+  if (!force && key === counterKey) return;
+  counterKey = key;
+  const today = count.mode === "today";
+  dom.countLabel.textContent = today
+    ? config.anniversary.todayLabel
+    : config.anniversary.countdownLabel;
+  dom.countValue.textContent = today
+    ? config.anniversary.todayValue
+    : formatCountdown(count);
 }
 
 function resetEndcard() {
-  gsap.set([dom.line1, dom.line2, dom.date, dom.replay], {
+  gsap.set([dom.line1, dom.line2, dom.date, dom.count, dom.replay], {
     autoAlpha: 0,
     y: 18,
     filter: "blur(6px)",
@@ -83,7 +111,7 @@ function resetEndcard() {
 function addEndCardTweens(timeline, times, reduced = false) {
   const distance = reduced ? 0 : 18;
   const blur = reduced ? 0 : 6;
-  const elements = [dom.line1, dom.line2, dom.date, dom.replay];
+  const elements = [dom.line1, dom.line2, dom.date, dom.count, dom.replay];
 
   elements.forEach((element, index) => {
     timeline.fromTo(
@@ -141,7 +169,13 @@ function buildTimeline() {
     master.addLabel("end", timings.endStart);
     addEndCardTweens(
       master,
-      [timings.line1At, timings.line2At, timings.dateAt, timings.replayAt],
+      [
+        timings.line1At,
+        timings.line2At,
+        timings.dateAt,
+        timings.countAt,
+        timings.replayAt,
+      ],
       false,
     );
   }
@@ -226,7 +260,8 @@ function updateEndState() {
     dom.endcard.classList.toggle("is-active", shouldShow);
     dom.endcard.setAttribute("aria-hidden", shouldShow ? "false" : "true");
     if (shouldShow && !endAnnounced) {
-      dom.live.textContent = `${config.ending.line1}. ${config.ending.line2} ${config.ending.date}.`;
+      const count = anniversaryCountdown(new Date(), config.anniversary);
+      dom.live.textContent = `${config.ending.line1}. ${config.ending.line2} ${config.ending.date}. ${describeCountdown(count)}`;
       endAnnounced = true;
     }
   }
@@ -356,6 +391,9 @@ async function boot() {
   }
 
   gsap.ticker.add(frame);
+  // Keeps the countdown honest even if the tab slept through midnight IST.
+  updateCounter(true);
+  window.setInterval(updateCounter, 250);
   revealGate();
 
   // Development-only probe used by the browser QA scripts. Vite strips it
