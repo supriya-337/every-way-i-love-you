@@ -43,21 +43,21 @@ export const config = {
   },
 
   timings: {
-    duration: 70,
+    duration: 50,
     driftStart: 0,
-    gatherStart: 12,
-    gatherEnd: 26,
-    bloomStart: 32,
-    bloomEnd: 43,
-    whirlStart: 45.5,
-    whirlEnd: 58,
-    endStart: 58,
-    line1At: 59.6,
-    line2At: 61.2,
-    dateAt: 62.8,
-    countAt: 63.4,
-    replayAt: 64.5,
-    reducedEnd: 24,
+    gatherStart: 7.5,
+    gatherEnd: 14.5,
+    bloomStart: 18,
+    bloomEnd: 25.6,
+    whirlStart: 29.5,
+    whirlEnd: 36.5,
+    endStart: 38,
+    line1At: 39.2,
+    line2At: 40.6,
+    dateAt: 41.9,
+    countAt: 42.5,
+    replayAt: 43.5,
+    reducedEnd: 22.5,
   },
 
   counts: {
@@ -78,36 +78,43 @@ export const config = {
     rose: "#cf6579",
     blush: "#e9aeb5",
     gold: "#d6b27a",
+    // The petal ramp, from the shaded throat of the flower to its warm rim.
+    petalShadow: "#160208",
+    petalDeep: "#3a0514",
+    petalMid: "#6d0b22",
+    petalLight: "#a31733",
+    petalRim: "#d9556a",
   },
 
   rose: {
-    centerY: 0.465,
-    radiusFactor: 0.402,
-    // The closed bud. Every layer folds onto its own wrap around the centre,
-    // an upright egg given as [rx, ry] relative to the rose radius R. Only
-    // `show` of a layer's words stay lit on the wrap; the rest fold out of
-    // sight and come back as the rose opens, so the bud stays legible.
-    // `budScale*` sizes the faint petal wash underneath the bud.
-    budScaleMobile: 0.46,
-    budScaleTablet: 0.5,
-    budScaleDesktop: 0.56,
-    budWordScale: 0.74,
-    budWordScaleDesktop: 0.82,
-    budCore: { rx: 0.07, ry: 0.115, show: 0.5, alpha: 0.95 },
-    breath: 0.014,
-    breathSpeed: 0.72,
-    glow: 0.19,
-    // `offset` lifts the rhodonea so each layer becomes a ring of petals.
-    layers: [
-      { k: 3, scale: 0.31, offset: 1.22, rotation: 0.34, color: "crimson", share: 0.08, bud: { rx: 0.15, ry: 0.27, show: 0.36, alpha: 0.95 } },
-      { k: 2, scale: 0.445, offset: 1.28, rotation: 2.4, color: "crimson", share: 0.13, bud: { rx: 0.235, ry: 0.42, show: 0.3, alpha: 0.9 } },
-      { k: 5 / 3, scale: 0.585, offset: 1.34, rotation: 4.8, color: "rose", share: 0.14, bud: { rx: 0.31, ry: 0.54, show: 0.3, alpha: 0.86 } },
-      { k: 3, scale: 0.73, offset: 1.42, rotation: 0.95, color: "rose", share: 0.17, bud: { rx: 0.365, ry: 0.63, show: 0.26, alpha: 0.8 } },
-      { k: 2, scale: 0.875, offset: 1.5, rotation: 3.35, color: "blush", share: 0.22, bud: { rx: 0.405, ry: 0.69, show: 0.22, alpha: 0.72 } },
-      { k: 5 / 3, scale: 1, offset: 1.56, rotation: 5.75, color: "blush", share: 0.26, bud: { rx: 0.43, ry: 0.72, show: 0.2, alpha: 0.62 } },
-    ],
-    coreShare: 0.08,
-    handDrawn: 0.04,
+    centerY: 0.47,
+    radiusFactor: 0.5,
+    // The bloom is a real spiral rose: each petal is a curved sheet with a
+    // cupped cross-section, arranged by the golden angle and seen through a
+    // shallow perspective camera. These numbers describe that camera and the
+    // proportions of the flower. They are all expressed relative to `R`.
+    // The camera starts almost level with the closed bud, then rises as the
+    // flower opens so the spiral heart turns up towards the viewer.
+    cameraPitch: 0.6,
+    cameraPitchBud: 0.08,
+    cameraDistance: 4.2,
+    petalCountDesktop: 48,
+    petalCountMobile: 36,
+    rotation: 0.65,
+    // Petals open from the outside in, so the guards unfurl first and the
+    // tight spiral centre is the last thing to let go.
+    openSpread: 0.42,
+    // Where the bloom pivots on screen; keeps the flower inside the frame
+    // when the camera looks down on it.
+    zPivot: 0.24,
+    breath: 0.012,
+    breathSpeed: 0.9,
+    glow: 0.22,
+    // Petal shape, relative to a petal's own length.
+    lengthInner: 0.42,
+    lengthOuter: 0.6,
+    widthInner: 0.48,
+    widthOuter: 0.72,
   },
 
   words: {
@@ -118,7 +125,10 @@ export const config = {
     driftAlphaMax: 0.56,
     gatherAlpha: 0.76,
     featuredAlpha: 0.98,
-    featuredScale: 1.22,
+    // Ten gold copies of each featured phrase so they can actually be read.
+    featuredCount: 10,
+    featuredScale: 1.34,
+    featuredDriftScale: 1.28,
     spriteBaseSize: 24,
     spriteDpr: 2,
   },
@@ -130,18 +140,12 @@ export const config = {
   },
 
   /**
-   * The phrases that should catch the light a little more. Two words of each
-   * are lit gold in the drift and in the rose. Available ids are the `id`
-   * values in PHRASES below.
+   * The phrases that should catch the light. `featuredCount` copies of each
+   * are set in gold, larger than the rest, on the front petals where they can
+   * be read: ten "I love you" and ten "मुझे तुमसे प्यार है". Available ids are
+   * the `id` values in PHRASES below.
    */
-  featuredPhrases: [
-    "english",
-    "odia",
-    "hindi",
-    "bengali",
-    "sanskrit",
-    "punjabi",
-  ],
+  featuredPhrases: ["english", "hindi"],
 };
 
 /**

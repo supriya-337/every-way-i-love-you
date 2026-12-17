@@ -1,6 +1,12 @@
 import { config, PHRASES } from "./config.js";
 import { SpriteBank } from "./sprites.js";
-import { buildRoseTargets, targetPositionAtBloom } from "./rose.js";
+import {
+  ROSE_RIM,
+  buildRoseTargets,
+  computeRoseFrame,
+  createRose,
+  samplePetalPoint,
+} from "./rose.js";
 import {
   clamp,
   easeInOutSine,
@@ -14,6 +20,7 @@ import {
 } from "./noise.js";
 
 const TAU = Math.PI * 2;
+const DOT_PX = 64;
 
 function hexToRgba(hex, alpha) {
   const value = hex.replace("#", "");
@@ -61,13 +68,13 @@ export class Scene {
     this.sprites = null;
     this.words = [];
     this.targets = [];
+    this.rose = null;
+    this.roseFrame = null;
     this.capacity = initialCapacity();
     this.width = 1;
     this.height = 1;
     this.dpr = 1;
     this.R = 1;
-    this.budScale = config.rose.budScaleMobile;
-    this.budWordScale = config.rose.budWordScale;
     this.cx = 0;
     this.cy = 0;
     this.baseSize = 13;
@@ -80,8 +87,15 @@ export class Scene {
     ).matches;
     this.motes = [];
     this.whirlDust = [];
+    this.bokeh = [];
+    this.dots = null;
     this.layoutSeed = 0x5eeda11;
     this.lastFrame = 0;
+    this.seat = new Float64Array(4);
+    this.seatNext = new Float64Array(4);
+    this.seatPrev = new Float64Array(4);
+    this.seatInfo = { x: 0, y: 0, scale: 1, angle: 0 };
+    this.haloCache = new Map();
   }
 
   prepare(availablePhrases) {
@@ -101,16 +115,21 @@ export class Scene {
       introOrder: index,
     }));
     const words = [];
+    const timings = config.timings;
     // Every language says hello once during the drift, whatever their number.
-    // With 40 phrases the stagger is the original 0.155 s; with 160+ all of
-    // them still land inside the first six seconds, then the drift multiplies.
-    const introStagger = Math.min(0.155, 5.9 / Math.max(1, unique.length));
+    const introWindow = Math.max(2.6, timings.gatherStart * 0.58);
+    const introStagger = Math.min(0.155, introWindow / Math.max(1, unique.length));
+    const extraStart = introWindow + 0.7;
+    const extraWindow = Math.max(1.2, timings.gatherStart - 0.7 - extraStart);
 
     for (let i = 0; i < this.capacity; i += 1) {
       const isIntro = i < unique.length;
       const phrase = isIntro
         ? unique[i].phrase
-        : this.availablePhrases[Math.floor(rng() * this.availablePhrases.length) % this.availablePhrases.length];
+        : this.availablePhrases[
+            Math.floor(rng() * this.availablePhrases.length) %
+              this.availablePhrases.length
+          ];
       const depth = Math.pow(rng(), 1.15);
       const driftRoleRoll = rng();
       const driftRole =
@@ -146,9 +165,9 @@ export class Scene {
         alphaJitter: rng(),
         angleJitter: (rng() - 0.5) * 0.1,
         revealAt: isIntro
-          ? unique[i].introOrder * introStagger + rng() * 0.09
-          : 6.35 + rng() * 4.35,
-        revealDuration: 0.7 + rng() * 0.7,
+          ? unique[i].introOrder * introStagger + rng() * 0.08
+          : extraStart + rng() * extraWindow,
+        revealDuration: 0.6 + rng() * 0.6,
         seed: rng() * 900 + 17,
         target: null,
         targetX: 0,
@@ -160,26 +179,35 @@ export class Scene {
       });
     }
 
-    // Let a few of the four chosen languages catch the light.
-    const wanted = seedWordSpecials(words);
-    let cursor = 0;
-    for (const word of words) {
-      if (!wanted.length) break;
-      if (cursor >= words.length) break;
-      if (word.special) {
-        cursor += 1;
-        continue;
+    // The two lines that must be read: ten English and ten Hindi declarations
+    // of love. Repeat words are re-lettered with those phrases and marked, so
+    // the gold thread runs through the drift and the bloom.
+    const featured = config.featuredPhrases
+      .map((id) => this.availablePhrases.find((phrase) => phrase.id === id))
+      .filter(Boolean);
+    const perPhrase = config.words.featuredCount ?? 10;
+    const used = new Set();
+
+    for (const phrase of featured) {
+      let made = 0;
+      for (const word of words) {
+        if (made >= perPhrase) break;
+        if (word.intro || used.has(word) || word.special) continue;
+        if (word.phrase.id === phrase.id) {
+          word.special = true;
+          used.add(word);
+          made += 1;
+        }
       }
-      if (word.phrase.id === wanted[0]) {
+      for (const word of words) {
+        if (made >= perPhrase) break;
+        if (word.intro || used.has(word) || word.special) continue;
+        if (featured.some((entry) => entry.id === word.phrase.id)) continue;
+        word.phrase = phrase;
         word.special = true;
-        wanted.shift();
+        used.add(word);
+        made += 1;
       }
-      cursor += 1;
-    }
-    // If the shuffle was unkind, mark whichever matching words are present.
-    for (const id of wanted) {
-      const word = words.find((entry) => entry.phrase.id === id && !entry.special);
-      if (word) word.special = true;
     }
 
     this.words = words;
@@ -199,40 +227,41 @@ export class Scene {
     this.context.imageSmoothingQuality = "high";
 
     this.baseSize = wordBaseSize(this.width);
-    this.R = Math.min(this.width, this.height) * config.rose.radiusFactor;
-    this.budScale =
-      this.width < 620
-        ? config.rose.budScaleMobile
-        : this.width < 980
-          ? config.rose.budScaleTablet
-          : config.rose.budScaleDesktop;
-    this.budWordScale =
-      this.width < 980
-        ? config.rose.budWordScale
-        : config.rose.budWordScaleDesktop;
+    // Width-capped so the flower fills a tall phone screen, height-capped so
+    // it never crops in landscape.
+    this.R = Math.min(
+      this.width * 0.64,
+      this.height * config.rose.radiusFactor,
+    );
     this.cx = this.width / 2;
     this.cy = this.height * config.rose.centerY;
 
     const rng = mulberry32(this.layoutSeed + this.words.length * 31);
+    const petalCount =
+      this.width < 620
+        ? config.rose.petalCountMobile
+        : config.rose.petalCountDesktop;
+    this.rose = createRose({
+      roseConfig: config.rose,
+      palette: config.palette,
+      count: petalCount,
+      rng,
+    });
     this.targets = buildRoseTargets({
       count: this.words.length,
-      R: this.R,
-      roseConfig: config.rose,
+      rose: this.rose,
       rng,
     });
 
-    const specialTargets = pickSpecialTargets(
-      this.targets,
-      this.words.filter((word) => word.special).length,
-      rng,
-    );
+    const specialWords = this.words.filter((word) => word.special);
+    const specialSeats = this.#pickSpecialSeats(specialWords, rng);
+    const specialSet = new Set(specialSeats.values());
     const normalTargets = shuffle(
-      this.targets.filter((target) => !specialTargets.includes(target)),
+      this.targets.filter((target) => !specialSet.has(target)),
       rng,
     );
 
     let normalCursor = 0;
-    let specialCursor = 0;
     const marginX = Math.max(24, Math.min(70, this.width * 0.045));
     const marginY = Math.max(38, Math.min(88, this.height * 0.055));
 
@@ -240,38 +269,188 @@ export class Scene {
       word.homeX = marginX + word.homeNX * (this.width - marginX * 2);
       word.homeY = marginY + word.homeNY * (this.height - marginY * 2);
       word.target = word.special
-        ? specialTargets[specialCursor++ % Math.max(1, specialTargets.length)]
+        ? specialSeats.get(word)
         : normalTargets[normalCursor++ % Math.max(1, normalTargets.length)];
 
       if (!word.target) {
-        word.target = normalTargets[0] || this.targets[0] || {
-          x: 0,
-          y: 0,
-          radius: this.R * 0.3,
-          openAngle: 0,
-          layerNorm: 0.5,
-        };
+        word.target =
+          this.targets[0] || {
+            petalIndex: 0,
+            petalT: 0.5,
+            u: 0.5,
+            v: 0,
+            color: "ivory",
+            sizeFactor: 1,
+            alphaJitter: 0.5,
+          };
       }
 
-      word.targetAngle = readableAngle(
-        word.target.openAngle + word.angleJitter,
-      );
       word.targetSize =
         this.baseSize *
         (word.target.sizeFactor || 1) *
-        (word.special ? config.words.featuredScale : 1);
+        (word.special
+          ? config.words.featuredScale * (this.width < 620 ? 0.8 : 1)
+          : word.target.ambient
+            ? 0.82
+            : 1);
       word.driftSize =
         this.baseSize *
         (0.68 + word.depth * 0.58) *
-        (word.special ? 1.1 : 1);
+        (word.special ? (config.words.featuredDriftScale ?? 1.3) : 1);
     }
 
     this.#makeGlow();
     this.#makeDust();
+    this.#makeBokeh();
+    this.#makeDots();
   }
 
   resize() {
     this.layout();
+  }
+
+  /**
+   * Finds a legible seat for every featured declaration of love: front-facing
+   * petals only, upright, and never overlapping the one before it. The boxes
+   * are measured at the full bloom, where the words are meant to be read.
+   */
+  #pickSpecialSeats(words, rng) {
+    const seats = new Map();
+    if (words.length === 0) return seats;
+
+    computeRoseFrame(this.rose, {
+      cx: this.cx,
+      cy: this.cy,
+      R: this.R,
+      pitch: config.rose.cameraPitch,
+      yaw: 0.12,
+      distance: config.rose.cameraDistance,
+      zPivot: config.rose.zPivot,
+      bloomP: 1,
+      scale: 1,
+    });
+
+    const candidates = [];
+    let maxDepth = -Infinity;
+    for (const target of this.targets) {
+      if (target.petalT < 0.26 || target.u < 0.28 || target.u > 0.9) continue;
+      if (Math.abs(target.v) > 0.82) continue;
+      samplePetalPoint(
+        this.rose,
+        target.petalIndex,
+        target.u,
+        target.v,
+        this.seat,
+      );
+      const x = this.seat[0];
+      const y = this.seat[1];
+      const scale = this.seat[3];
+      const depth = this.seat[2];
+      if (depth > maxDepth) maxDepth = depth;
+      candidates.push({ target, x, y, scale, depth });
+    }
+    const cutoff = maxDepth - 1.15;
+    const pool = candidates.filter((candidate) => candidate.depth >= cutoff);
+    for (const candidate of pool) {
+      candidate.score =
+        candidate.depth +
+        candidate.target.petalT * 0.35 +
+        candidate.target.sizeFactor * 0.2 +
+        rng() * 0.3;
+    }
+    pool.sort((a, b) => b.score - a.score);
+
+    const placed = [];
+    const margin = Math.max(8, this.baseSize * (this.width < 620 ? 1.0 : 1.4));
+    const halfSpan = Math.max(40, Math.min(this.cx - 10, this.R * 1.02));
+    const left = this.cx - halfSpan + 6;
+    const right = this.cx + halfSpan - 6;
+    const top = Math.max(10, this.cy - this.R * 0.92);
+    const bottom = Math.min(this.height - 10, this.cy + this.R * 1.06);
+    const base = config.words.spriteBaseSize;
+
+    for (const word of words) {
+      const sprite = this.sprites.get(word.phrase, "gold");
+      let best = null;
+      let bestFallback = null;
+      let bestFallbackOverlap = Infinity;
+      let anyFallback = null;
+      let anyFallbackOverlap = Infinity;
+
+      for (const candidate of pool) {
+        const target = candidate.target;
+        if (seats.has(target)) continue;
+        const size =
+          this.baseSize *
+          (target.sizeFactor || 1) *
+          config.words.featuredScale *
+          (this.width < 620 ? 0.8 : 1) *
+          candidate.scale;
+        // Keep in step with word.targetSize set in layout().
+        const boxW = (sprite.width * size) / base;
+        const boxH = (sprite.height * size) / base;
+        const x0 = candidate.x - boxW / 2;
+        const x1 = candidate.x + boxW / 2;
+        const y0 = candidate.y - boxH / 2;
+        const y1 = candidate.y + boxH / 2;
+        const inFrame = x0 >= left && x1 <= right && y0 >= top && y1 <= bottom;
+
+        let overlap = 0;
+        for (const box of placed) {
+          const ox =
+            Math.min(x1 + margin * 0.5, box.x1 + margin * 0.5) -
+            Math.max(x0 - margin * 0.5, box.x0 - margin * 0.5);
+          const oy =
+            Math.min(y1 + margin * 0.42, box.y1 + margin * 0.42) -
+            Math.max(y0 - margin * 0.42, box.y0 - margin * 0.42);
+          if (ox > 0 && oy > 0) overlap += ox * oy;
+        }
+
+        if (inFrame && overlap === 0 && !best) {
+          best = { candidate, boxW, boxH };
+        }
+        if (inFrame && overlap < bestFallbackOverlap) {
+          bestFallbackOverlap = overlap;
+          bestFallback = { candidate, boxW, boxH };
+        }
+        if (overlap < anyFallbackOverlap) {
+          anyFallbackOverlap = overlap;
+          anyFallback = { candidate, boxW, boxH };
+        }
+        if (best && candidate.score < best.candidate.score - 0.9) break;
+      }
+
+      const chosen = best ||
+        bestFallback ||
+        anyFallback || {
+          candidate: pool[0] || candidates[0],
+          boxW: 0,
+          boxH: 0,
+        };
+      if (!chosen || !chosen.candidate) continue;
+      const target = chosen.candidate.target;
+      target.readAngle = (rng() - 0.5) * 0.16;
+      target.ambient = false;
+      seats.set(word, target);
+      placed.push({
+        x0: chosen.candidate.x - chosen.boxW / 2,
+        x1: chosen.candidate.x + chosen.boxW / 2,
+        y0: chosen.candidate.y - chosen.boxH / 2,
+        y1: chosen.candidate.y + chosen.boxH / 2,
+      });
+    }
+
+    // If the flower was too small for every declaration, share the remaining
+    // ones among the seats already chosen rather than dropping them.
+    if (seats.size < words.length) {
+      const chosen = [...seats.values()];
+      let cursor = 0;
+      for (const word of words) {
+        if (seats.has(word)) continue;
+        seats.set(word, chosen[cursor++ % chosen.length]);
+      }
+    }
+    return seats;
   }
 
   #makeGlow() {
@@ -282,11 +461,11 @@ export class Scene {
       this.R * 0.02,
       this.cx,
       this.cy,
-      this.R * 1.28,
+      this.R * 1.32,
     );
-    glow.addColorStop(0, hexToRgba(config.palette.crimson, 0.32));
-    glow.addColorStop(0.26, hexToRgba(config.palette.crimsonDeep, 0.19));
-    glow.addColorStop(0.6, hexToRgba(config.palette.crimsonDeep, 0.075));
+    glow.addColorStop(0, hexToRgba(config.palette.crimson, 0.3));
+    glow.addColorStop(0.28, hexToRgba(config.palette.crimsonDeep, 0.2));
+    glow.addColorStop(0.62, hexToRgba(config.palette.crimsonDeep, 0.08));
     glow.addColorStop(1, "rgba(11, 6, 8, 0)");
     this.glow = glow;
 
@@ -296,33 +475,59 @@ export class Scene {
       0,
       this.cx,
       this.cy,
-      this.R * 0.42,
+      this.R * 0.46,
     );
-    core.addColorStop(0, "rgba(255, 221, 199, 0.16)");
-    core.addColorStop(0.24, hexToRgba(config.palette.gold, 0.09));
+    core.addColorStop(0, "rgba(255, 221, 199, 0.2)");
+    core.addColorStop(0.24, hexToRgba(config.palette.gold, 0.1));
     core.addColorStop(1, "rgba(214, 178, 122, 0)");
     this.coreGlow = core;
 
-    // Each petal layer gets a barely-there wash underneath the words. The
-    // type stays the subject; the wash only gives the rose some body in the
-    // dark. Paths are cached per layout and re-scaled during the bloom.
-    this.petalPaths = config.rose.layers.map((layer) => {
-      const path = new Path2D();
-      const period = Number.isInteger(layer.k) ? TAU : TAU * 3;
-      const amplitude = (layer.scale * this.R) / (layer.offset + 1);
-      const steps = Math.ceil((period / TAU) * 300);
-      for (let i = 0; i <= steps; i += 1) {
-        const theta = (i / steps) * period;
-        const radial = (layer.offset + Math.cos(layer.k * theta)) * amplitude;
-        const angle = theta + layer.rotation;
-        const x = this.cx + Math.cos(angle) * radial;
-        const y = this.cy + Math.sin(angle) * radial;
-        if (i === 0) path.moveTo(x, y);
-        else path.lineTo(x, y);
-      }
-      path.closePath();
-      return { path, layer };
-    });
+    // A warm key from the upper left, the light the petals are painted by.
+    const back = context.createRadialGradient(
+      this.cx - this.R * 0.34,
+      this.cy - this.R * 0.58,
+      0,
+      this.cx - this.R * 0.34,
+      this.cy - this.R * 0.58,
+      this.R * 1.34,
+    );
+    back.addColorStop(0, "rgba(255, 214, 188, 0.16)");
+    back.addColorStop(0.42, "rgba(214, 178, 122, 0.06)");
+    back.addColorStop(1, "rgba(214, 178, 122, 0)");
+    this.backGlow = back;
+  }
+
+  #makeDots() {
+    const palette = config.palette;
+    const colors = {
+      ivory: palette.ivory,
+      gold: palette.gold,
+      blush: palette.blush,
+      rose: palette.rose,
+      crimson: palette.crimson,
+    };
+    this.dots = {};
+    for (const [name, hex] of Object.entries(colors)) {
+      const canvas = document.createElement("canvas");
+      canvas.width = DOT_PX;
+      canvas.height = DOT_PX;
+      const context = canvas.getContext("2d");
+      const gradient = context.createRadialGradient(
+        DOT_PX / 2,
+        DOT_PX / 2,
+        0,
+        DOT_PX / 2,
+        DOT_PX / 2,
+        DOT_PX / 2,
+      );
+      gradient.addColorStop(0, hexToRgba(hex, 0.95));
+      gradient.addColorStop(0.35, hexToRgba(hex, 0.42));
+      gradient.addColorStop(0.72, hexToRgba(hex, 0.09));
+      gradient.addColorStop(1, hexToRgba(hex, 0));
+      context.fillStyle = gradient;
+      context.fillRect(0, 0, DOT_PX, DOT_PX);
+      this.dots[name] = canvas;
+    }
   }
 
   #makeDust() {
@@ -354,15 +559,30 @@ export class Scene {
     this.motes = Array.from({ length: moteCount }, () => ({
       nx: rng(),
       ny: rng(),
-      size: 0.4 + rng() * 1.35,
+      size: 0.5 + rng() * 1.7,
       speed: 0.002 + rng() * 0.009,
       sway: 0.002 + rng() * 0.009,
       phase: rng() * TAU,
-      alpha: 0.12 + rng() * 0.3,
+      alpha: 0.14 + rng() * 0.34,
       color: rng() < 0.34 ? "gold" : rng() < 0.66 ? "blush" : "ivory",
     }));
 
     this.ambientSeed = Math.random() * 1000;
+  }
+
+  #makeBokeh() {
+    const rng = mulberry32(0xb0c4e);
+    const count = this.width < 620 ? 10 : 16;
+    this.bokeh = Array.from({ length: count }, () => ({
+      nx: rng(),
+      ny: rng(),
+      radius: 9 + rng() * 26,
+      alpha: 0.045 + rng() * 0.075,
+      speed: 0.0016 + rng() * 0.005,
+      sway: 0.002 + rng() * 0.006,
+      phase: rng() * TAU,
+      color: rng() < 0.45 ? "gold" : rng() < 0.72 ? "blush" : "rose",
+    }));
   }
 
   setReduced(reduced) {
@@ -399,60 +619,76 @@ export class Scene {
       return;
     }
 
-    this.#drawGlow(time);
-    this.#drawPetals(time);
+    const state = this.#roseState(time);
+    this.roseFrame = computeRoseFrame(this.rose, {
+      cx: this.cx,
+      cy: this.cy + lerp(-this.R * 0.02, this.R * 0.08, state.bloomP),
+      R: this.R,
+      pitch: state.pitch,
+      yaw: state.yaw,
+      distance: config.rose.cameraDistance,
+      zPivot: config.rose.zPivot,
+      bloomP: state.bloomP,
+      scale: state.scale,
+    });
+
+    this.#drawGlow(time, state);
+    this.#drawBokeh(time, state);
+    this.#drawRose(time, state);
     this.#drawWhirlDust(time);
-    this.#drawWords(time);
+    this.#drawWords(time, state);
     this.#drawMotes(time);
   }
 
-  #drawPetals(time) {
-    if (!this.petalPaths || !this.petalPaths.length) return;
-    const { gatherStart, gatherEnd, bloomStart, bloomEnd, whirlStart, whirlEnd } =
-      config.timings;
-    const gathered = smoothstep(gatherStart + 4, gatherEnd, time);
-    const whirlFade = 1 - smoothstep(whirlStart, whirlEnd, time);
-    if (gathered <= 0 || whirlFade <= 0) return;
-
-    const context = this.context;
+  #roseState(time) {
+    const timings = config.timings;
+    const gather = smoothstep(
+      timings.gatherStart + 0.8,
+      timings.gatherEnd - 0.4,
+      time,
+    );
+    const whirlRaw = clamp(
+      (time - timings.whirlStart) /
+        Math.max(0.01, timings.whirlEnd - timings.whirlStart),
+      0,
+      1,
+    );
+    const whirl = easeInOutSine(whirlRaw);
+    const presence = gather * (1 - smoothstep(0.08, 0.9, whirlRaw));
+    const bloomRaw = clamp(
+      (time - timings.bloomStart) /
+        Math.max(0.01, timings.bloomEnd - timings.bloomStart),
+      0,
+      1,
+    );
+    const bloomP = easeInOutSine(bloomRaw);
+    const spin = easeOutCubic(whirlRaw) * 1.35;
+    const yaw =
+      0.15 * Math.sin(time * 0.31) +
+      0.045 * Math.sin(time * 0.77) +
+      spin;
     const breath =
       1 +
       config.rose.breath *
         Math.sin(time * config.rose.breathSpeed) *
-        (1 - smoothstep(whirlStart, whirlStart + 5, time));
+        gather *
+        (1 - whirlRaw * 0.5);
+    const scale = breath * (1 + whirlRaw * 0.08);
+    const pitch = lerp(
+      config.rose.cameraPitchBud ?? 0.18,
+      config.rose.cameraPitch,
+      easeInOutSine(bloomRaw),
+    );
 
-    context.save();
-    context.globalCompositeOperation = "lighter";
-    for (let index = this.petalPaths.length - 1; index >= 0; index -= 1) {
-      const { path, layer } = this.petalPaths[index];
-      const bloomP = layerBloomAmount(time, index, bloomStart, bloomEnd);
-      const scale = lerp(this.budScale, 1, bloomP) * breath;
-      const light = 0.55 + 0.45 * (index / Math.max(1, this.petalPaths.length - 1));
-      context.globalAlpha = 0.026 * gathered * whirlFade * light;
-      context.fillStyle = config.palette[layer.color] || config.palette.rose;
-      context.save();
-      context.translate(this.cx, this.cy);
-      context.scale(scale, scale);
-      context.translate(-this.cx, -this.cy);
-      context.fill(path);
-      context.restore();
-    }
-    context.restore();
+    return { presence, bloomP, yaw, scale, whirl, pitch };
   }
 
-  #drawGlow(time) {
-    const { gatherStart, gatherEnd, bloomStart, bloomEnd, whirlStart, whirlEnd } =
-      config.timings;
-    const gathered = smoothstep(gatherStart, gatherEnd, time);
-    const bloom = smoothstep(bloomStart, bloomEnd, time);
-    const whirlFade = 1 - smoothstep(whirlStart, whirlEnd + 1, time);
-    const presence = gathered * whirlFade;
-    if (presence <= 0) return;
-
+  #drawGlow(time, state) {
+    if (!state || state.presence <= 0.001) return;
     const context = this.context;
     context.save();
     context.globalCompositeOperation = "lighter";
-    context.globalAlpha = presence * (0.48 + bloom * 0.52);
+    context.globalAlpha = state.presence * (0.42 + state.bloomP * 0.5);
     context.fillStyle = this.glow;
     context.fillRect(
       this.cx - this.R * 1.4,
@@ -461,10 +697,7 @@ export class Scene {
       this.R * 2.8,
     );
     context.globalAlpha =
-      presence *
-      bloom *
-      config.rose.glow *
-      (1 - smoothstep(whirlStart, whirlEnd - 1, time));
+      state.presence * state.bloomP * config.rose.glow;
     context.fillStyle = this.coreGlow;
     context.fillRect(
       this.cx - this.R * 0.6,
@@ -472,19 +705,173 @@ export class Scene {
       this.R * 1.2,
       this.R * 1.2,
     );
+    context.globalAlpha =
+      state.presence * (0.14 + state.bloomP * 0.2);
+    context.fillStyle = this.backGlow;
+    context.fillRect(
+      this.cx - this.R * 1.4,
+      this.cy - this.R * 1.4,
+      this.R * 2.8,
+      this.R * 2.8,
+    );
     context.restore();
   }
 
-  #drawWords(time) {
+  #drawBokeh(time, state) {
     const context = this.context;
-    const { gatherStart, gatherEnd, bloomStart, bloomEnd, whirlStart, whirlEnd } =
-      config.timings;
-    const breath =
-      1 +
-      config.rose.breath *
-        Math.sin(time * config.rose.breathSpeed) *
-        smoothstep(gatherStart + 6, gatherEnd, time) *
-        (1 - smoothstep(whirlStart, whirlStart + 5, time));
+    const driftTime = time + this.ambient * 0.22;
+    context.save();
+    context.globalCompositeOperation = "lighter";
+    for (const light of this.bokeh) {
+      const y = ((light.ny + driftTime * light.speed) % 1) * this.height;
+      const x =
+        light.nx * this.width +
+        Math.sin(driftTime * 0.06 + light.phase) * this.width * light.sway;
+      const alpha = light.alpha * (0.5 + (state ? state.bloomP * 0.5 : 0.2));
+      context.globalAlpha = alpha;
+      const size = light.radius;
+      context.drawImage(this.dots[light.color], x - size, y - size, size * 2, size * 2);
+    }
+    context.restore();
+  }
+
+  #drawRose(time, state) {
+    if (!this.roseFrame || state.presence <= 0.002) return;
+    const context = this.context;
+    context.save();
+    for (const frame of this.roseFrame.order) {
+      const bounds = frame.bounds;
+      if (
+        bounds.maxX < -40 ||
+        bounds.minX > this.width + 40 ||
+        bounds.maxY < -40 ||
+        bounds.minY > this.height + 40
+      ) {
+        continue;
+      }
+      this.#paintPetal(frame, state.presence);
+    }
+    context.restore();
+  }
+
+  #tracePetal(outX, outY) {
+    const context = this.context;
+    const n = outX.length;
+    context.beginPath();
+    context.moveTo(
+      (outX[n - 1] + outX[0]) / 2,
+      (outY[n - 1] + outY[0]) / 2,
+    );
+    for (let i = 0; i < n; i += 1) {
+      const j = (i + 1) % n;
+      context.quadraticCurveTo(
+        outX[i],
+        outY[i],
+        (outX[i] + outX[j]) / 2,
+        (outY[i] + outY[j]) / 2,
+      );
+    }
+    context.closePath();
+  }
+
+  #paintPetal(frame, presence) {
+    const context = this.context;
+    const petal = frame.petal;
+    const outX = frame.outX;
+    const outY = frame.outY;
+    const shade = frame.shade;
+    const alpha = presence;
+
+    this.#tracePetal(outX, outY);
+
+    // One gradient carries the whole petal: velvet at the throat, colour
+    // through the body, warm along the rim. The ramp leans across the petal
+    // from the lit upper-left towards the shaded lower-right, which reads as a
+    // curved sheet without a second fill.
+    context.globalAlpha = alpha;
+    const lean = 0.34;
+    const fill = context.createLinearGradient(
+      frame.baseX + (frame.rightX - frame.leftX) * lean,
+      frame.baseY + (frame.rightY - frame.leftY) * lean,
+      frame.tipX - (frame.rightX - frame.leftX) * lean,
+      frame.tipY - (frame.rightY - frame.leftY) * lean,
+    );
+    for (let s = 0; s < petal.stops.length; s += 1) {
+      const [position, rgb] = petal.stops[s];
+      fill.addColorStop(
+        position,
+        `rgb(${Math.round(rgb[0] * shade)}, ${Math.round(
+          rgb[1] * shade,
+        )}, ${Math.round(rgb[2] * shade)})`,
+      );
+    }
+    context.fillStyle = fill;
+    context.fill();
+
+    const width = Math.max(
+      0.45,
+      frame.tipScale * this.R * 0.0032,
+    );
+
+    // Rim light along the top edge, soft and warm, strongest where the petal
+    // catches the key light.
+    const rimAlpha =
+      alpha *
+      clamp((shade - 0.42) * 1.05, 0.2, 0.82) *
+      (0.5 + petal.t * 0.5);
+    context.globalAlpha = rimAlpha;
+    context.strokeStyle = "rgba(255, 205, 190, 0.78)";
+    context.lineWidth = Math.max(0.55, width);
+    context.lineJoin = "round";
+    context.lineCap = "round";
+    context.beginPath();
+    context.moveTo(outX[ROSE_RIM.start], outY[ROSE_RIM.start]);
+    const rimEnd = ROSE_RIM.end;
+    for (let i = ROSE_RIM.start + 1; i < rimEnd; i += 1) {
+      const mx = (outX[i] + outX[i + 1]) / 2;
+      const my = (outY[i] + outY[i + 1]) / 2;
+      context.quadraticCurveTo(outX[i], outY[i], mx, my);
+    }
+    context.lineTo(outX[rimEnd], outY[rimEnd]);
+    context.stroke();
+
+    context.globalAlpha = 1;
+  }
+
+  #sampleSeat(target, upright = false) {
+    samplePetalPoint(
+      this.rose,
+      target.petalIndex,
+      target.u,
+      target.v,
+      this.seat,
+    );
+    samplePetalPoint(
+      this.rose,
+      target.petalIndex,
+      Math.min(1, target.u + 0.05),
+      target.v,
+      this.seatNext,
+    );
+    const info = this.seatInfo;
+    info.x = this.seat[0];
+    info.y = this.seat[1];
+    info.scale = this.seat[3];
+    info.angle = upright
+      ? target.readAngle ?? 0
+      : readableAngle(
+          Math.atan2(
+            this.seatNext[1] - this.seat[1],
+            this.seatNext[0] - this.seat[0],
+          ),
+        );
+    return info;
+  }
+
+  #drawWords(time, state) {
+    const context = this.context;
+    const timings = config.timings;
+    const bloomP = state ? state.bloomP : 0;
 
     for (const word of this.words) {
       if (!word.target) continue;
@@ -498,45 +885,48 @@ export class Scene {
       if (reveal <= 0) continue;
 
       const target = word.target;
-      const gatherStartAt =
-        gatherStart + word.gatherDelay * (gatherEnd - gatherStart - 7.4);
-      const gatherDuration = Math.max(2.2, gatherEnd - gatherStart - 0.45 - word.gatherDelay * 4.4);
+      const visible = word.special || target.ambient;
+      // The declarations of love wait in the drift while the bud closes, then
+      // land on the petals as the flower opens, where they can be read.
+      const gatherStartAt = word.special
+        ? timings.bloomStart -
+          0.2 +
+          word.gatherDelay * (timings.bloomEnd - timings.bloomStart - 3.4)
+        : timings.gatherStart +
+          word.gatherDelay * (timings.gatherEnd - timings.gatherStart - 4.4);
+      const gatherDuration = Math.max(
+        1.7,
+        word.special
+          ? timings.bloomEnd -
+              timings.bloomStart -
+              0.4 -
+              word.gatherDelay * 2.4
+          : timings.gatherEnd - timings.gatherStart - 0.3 - word.gatherDelay * 3.2,
+      );
       const gatherP = easeInOutSine(
         clamp((time - gatherStartAt) / gatherDuration, 0, 1),
       );
 
-      const bloomP = layerBloomAmount(
-        time,
-        target.layerIndex,
-        bloomStart,
-        bloomEnd,
-      );
-      const layerLit = layerPresence(target, bloomP);
-      const budSize = lerp(this.budWordScale, 1, bloomP);
-      const targetPoint = targetPositionAtBloom(target, bloomP);
-      const breathingPoint = {
-        x: targetPoint.x * breath,
-        y: targetPoint.y * breath,
-        angle: targetPoint.angle,
-        radius: targetPoint.radius * breath,
-      };
-
       const drift = this.#driftPosition(word, time);
       let x = drift.x;
       let y = drift.y;
-      let angle = word.driftRot + Math.sin(time * 0.19 + word.driftPhase) * 0.035;
+      let angle =
+        word.driftRot + Math.sin(time * 0.19 + word.driftPhase) * 0.035;
       let size = word.driftSize;
-      let alpha = word.driftAlpha * reveal;
-      let driftAlpha = alpha;
+      let driftAlpha = word.driftAlpha * reveal;
       let targetAlpha = 0;
-      let role = word.driftRole;
       let settleShimmer = 0;
 
+      const bloomSize = word.special
+        ? lerp(0.6, 1, bloomP)
+        : lerp(0.78, 1, bloomP);
+
       if (gatherP > 0) {
+        const seat = this.#sampleSeat(target, word.special);
+        const tx = seat.x;
+        const ty = seat.y;
         const startX = drift.x;
         const startY = drift.y;
-        const tx = this.cx + breathingPoint.x;
-        const ty = this.cy + breathingPoint.y;
         const dx = tx - startX;
         const dy = ty - startY;
         const distance = Math.hypot(dx, dy) || 1;
@@ -558,61 +948,65 @@ export class Scene {
           inverse * inverse * startY +
           2 * inverse * gatherP * controlY +
           gatherP * gatherP * ty;
-        angle = lerpAngle(
-          angle,
-          readableAngle(breathingPoint.angle),
-          easeOutCubic(gatherP),
-        );
-        size = lerp(word.driftSize, word.targetSize * budSize, gatherP);
-        alpha =
-          lerp(word.driftAlpha, roseAlpha(word, target, bloomP, layerLit), gatherP) *
-          reveal;
-        targetAlpha = alpha * gatherP;
-        driftAlpha = alpha * (1 - gatherP);
-        role = word.special ? "gold" : target.color;
+        angle = lerpAngle(angle, seat.angle, easeOutCubic(gatherP));
+
+        const seatSize = word.targetSize * seat.scale * bloomSize;
+        size = lerp(word.driftSize, seatSize, gatherP);
+        driftAlpha = word.driftAlpha * reveal * (1 - gatherP);
+        const landFade = visible ? 1 : 1 - smoothstep(0.68, 0.97, gatherP);
+        targetAlpha =
+          roseAlpha(word, target, bloomP) * landFade * gatherP * reveal;
 
         const finishAt = gatherStartAt + gatherDuration;
         settleShimmer =
-          smoothstep(0.91, 1, gatherP) *
-          (1 - smoothstep(finishAt, finishAt + 0.85, time));
-      } else {
-        targetAlpha = 0;
+          smoothstep(0.9, 1, gatherP) *
+          (1 - smoothstep(finishAt, finishAt + 0.7, time));
       }
 
       if (gatherP >= 0.999) {
-        angle = readableAngle(breathingPoint.angle);
-        size = word.targetSize * budSize;
-        alpha = roseAlpha(word, target, bloomP, layerLit);
-        role = word.special ? "gold" : target.color;
-        x = this.cx + breathingPoint.x;
-        y = this.cy + breathingPoint.y;
+        const seat = this.#sampleSeat(target, word.special);
+        x = seat.x;
+        y = seat.y;
+        size = word.targetSize * seat.scale * bloomSize;
+        angle = seat.angle;
         driftAlpha = 0;
-        targetAlpha = alpha;
-
-        const jitterX = Math.sin(time * 0.77 + word.driftPhase) * 0.55;
-        const jitterY = Math.cos(time * 0.66 + word.driftPhase2) * 0.42;
-        x += jitterX;
-        y += jitterY;
+        targetAlpha = visible
+          ? roseAlpha(word, target, bloomP) * reveal
+          : 0;
       }
 
-      let whirlScale = 1;
-      let whirlAlpha = 1;
-      if (time > whirlStart) {
+      if (time > timings.whirlStart) {
         const spiral = this.#whirlAmount(time, target);
         if (spiral.p > 0) {
+          const seat = this.#sampleSeat(target, word.special);
+          if (!visible) {
+            // The words absorbed by the petals return as the flower lets go.
+            const materialize = smoothstep(0.0, 0.3, spiral.p);
+            targetAlpha = Math.max(
+              targetAlpha,
+              0.46 * reveal * materialize,
+            );
+            if (targetAlpha > 0.002) {
+              size = word.targetSize * 0.82 * bloomSize;
+              angle = seat.angle;
+            }
+          }
           const spin =
             Math.pow(spiral.p, 1.65) *
-            (2.1 + target.radiusNorm * 4.4) *
+            (2.1 + target.petalT * 4.4) *
             Math.PI;
+          const baseRadius =
+            Math.hypot(seat.x - this.cx, seat.y - this.cy) || this.R * 0.3;
           const radius =
-            targetPoint.radius *
-            (1 + Math.pow(spiral.p, 1.5) * (1.65 + target.radiusNorm * 0.9));
+            baseRadius *
+            (1 + Math.pow(spiral.p, 1.5) * (1.65 + target.petalT * 0.9));
           const flow = fbm2(
             target.theta * 1.7 + time * 0.07,
-            target.radiusNorm * 4.2 - time * 0.045,
+            target.petalT * 4.2 - time * 0.045,
             2,
           );
-          const angleSpiral = target.theta + spin + (flow - 0.5) * 0.65;
+          const baseAngle = Math.atan2(seat.y - this.cy, seat.x - this.cx);
+          const angleSpiral = baseAngle + spin + (flow - 0.5) * 0.65;
           const turbulence = Math.pow(spiral.p, 1.2) * this.R * 0.07;
           x =
             this.cx +
@@ -621,22 +1015,19 @@ export class Scene {
           y =
             this.cy +
             Math.sin(angleSpiral) * radius +
-            (fbm2(target.radiusNorm * 7 + 4, time * 0.05, 2) - 0.5) *
+            (fbm2(target.petalT * 7 + 4, time * 0.05, 2) - 0.5) *
               turbulence;
-          angle =
-            breathingPoint.angle +
-            spin * 0.55 +
-            (flow - 0.5) * 0.8;
-          whirlScale = 1 - Math.pow(spiral.p, 1.15) * 0.84;
-          whirlAlpha = 1 - smoothstep(0.25, 0.95, spiral.p);
+          angle += spin * 0.55 + (flow - 0.5) * 0.8;
+          const whirlScale = 1 - Math.pow(spiral.p, 1.15) * 0.84;
+          const whirlAlpha = 1 - smoothstep(0.25, 0.95, spiral.p);
           size *= whirlScale;
-          alpha *= whirlAlpha;
+          driftAlpha *= whirlAlpha;
           targetAlpha *= whirlAlpha;
-          driftAlpha = 0;
           settleShimmer = 0;
         }
       }
 
+      const alpha = Math.max(driftAlpha, targetAlpha);
       if (alpha <= 0.002) continue;
 
       context.save();
@@ -644,39 +1035,81 @@ export class Scene {
       context.rotate(angle);
 
       if (driftAlpha > 0.002) {
-        this.#paintWord(word, word.driftRole, driftAlpha, size);
+        this.#paintWord(
+          word,
+          word.special ? "gold" : word.driftRole,
+          driftAlpha,
+          size,
+        );
       }
       if (targetAlpha > 0.002) {
-        this.#paintWord(word, role, targetAlpha, size);
+        this.#paintWord(
+          word,
+          word.special ? "gold" : target.color,
+          targetAlpha,
+          size,
+          word.special,
+        );
       }
       context.restore();
 
       if (settleShimmer > 0.01) {
         this.#drawShimmer(x, y, settleShimmer, word.special);
       }
+
+      // The declarations of love carry their own small halo once they are on
+      // the flower, so they stay legible against the velvet petals.
+      if (word.special && targetAlpha > 0.02) {
+        this.#drawShimmer(
+          x,
+          y,
+          0.32 + 0.16 * Math.sin(time * 0.9 + word.driftPhase),
+          true,
+        );
+      }
     }
   }
 
-  #paintWord(word, role, alpha, size) {
+  #paintWord(word, role, alpha, size, halo = false) {
     const sprite = this.sprites.get(word.phrase, role);
     const context = this.context;
     const scale = size / config.words.spriteBaseSize;
     const width = sprite.width * scale;
     const height = sprite.height * scale;
-    context.globalAlpha = clamp(alpha, 0, 1);
+    const a = clamp(alpha, 0, 1);
+    if (halo) {
+      // A soft dark bed under the gold letters so they stay crisp on the
+      // brightest petals. It is baked once, so drawing it is just one blit.
+      let bed = this.haloCache.get(word.phrase.id);
+      if (!bed) {
+        const canvas = document.createElement("canvas");
+        canvas.width = sprite.image.width;
+        canvas.height = sprite.image.height;
+        const g = canvas.getContext("2d");
+        g.drawImage(sprite.image, 0, 0);
+        g.globalCompositeOperation = "source-in";
+        g.fillStyle = "rgba(16, 1, 6, 0.92)";
+        g.fillRect(0, 0, canvas.width, canvas.height);
+        bed = canvas;
+        this.haloCache.set(word.phrase.id, bed);
+      }
+      context.globalAlpha = a * 0.85;
+      context.drawImage(bed, -width / 2, -height / 2, width, height);
+    }
+    context.globalAlpha = a;
     context.drawImage(sprite.image, -width / 2, -height / 2, width, height);
     context.globalAlpha = 1;
   }
 
   #drawShimmer(x, y, strength, special) {
     const context = this.context;
-    const radius = (special ? 15 : 9) * (0.5 + strength);
+    const radius = (special ? 16 : 9) * (0.5 + strength);
     context.save();
     context.globalCompositeOperation = "lighter";
-    context.globalAlpha = strength * (special ? 0.4 : 0.22);
+    context.globalAlpha = strength * (special ? 0.16 : 0.2);
     const glow = context.createRadialGradient(x, y, 0, x, y, radius);
-    glow.addColorStop(0, "rgba(255, 228, 203, 0.8)");
-    glow.addColorStop(0.32, hexToRgba(config.palette.gold, 0.3));
+    glow.addColorStop(0, "rgba(255, 228, 203, 0.75)");
+    glow.addColorStop(0.32, hexToRgba(config.palette.gold, 0.28));
     glow.addColorStop(1, "rgba(214, 178, 122, 0)");
     context.fillStyle = glow;
     context.fillRect(x - radius, y - radius, radius * 2, radius * 2);
@@ -708,7 +1141,7 @@ export class Scene {
   #whirlAmount(time, target) {
     const { whirlStart, whirlEnd } = config.timings;
     const w = clamp((time - whirlStart) / (whirlEnd - whirlStart), 0, 1);
-    const centerLag = (1 - clamp(target.radiusNorm, 0, 1)) * 0.24;
+    const centerLag = (1 - clamp(target.petalT, 0, 1)) * 0.24;
     const start = 0.04 + centerLag;
     return {
       p: easeOutCubic(clamp((w - start) / Math.max(0.05, 1 - start), 0, 1)),
@@ -740,20 +1173,23 @@ export class Scene {
         this.R *
         particle.radius *
         (1 + Math.pow(local, 1.2) * (1.55 + particle.spin * 0.4));
-      const turbulence = Math.sin(time * 0.17 + particle.phase) * this.R * 0.018 * local;
+      const turbulence =
+        Math.sin(time * 0.17 + particle.phase) * this.R * 0.018 * local;
       const x = this.cx + Math.cos(angle) * radius + turbulence;
       const y = this.cy + Math.sin(angle) * radius + turbulence * 0.65;
       const fade =
         (1 - smoothstep(0.34, 1, local)) *
         (1 - smoothstep(whirlEnd, whirlEnd + 4, time));
-      const alpha = fade * (0.18 + particle.size * 0.22);
-      const color = config.palette[particle.color] || config.palette.ivory;
+      const alpha = fade * (0.16 + particle.size * 0.3);
+      const size = particle.size * (1.4 + local * 2.1);
       context.globalAlpha = alpha;
-      context.fillStyle = color;
-      const size = particle.size * (0.7 + local * 0.8);
-      context.beginPath();
-      context.arc(x, y, size, 0, TAU);
-      context.fill();
+      context.drawImage(
+        this.dots[particle.color],
+        x - size,
+        y - size,
+        size * 2,
+        size * 2,
+      );
     }
     context.restore();
   }
@@ -761,7 +1197,7 @@ export class Scene {
   #drawMotes(time) {
     const endness = smoothstep(
       config.timings.endStart,
-      config.timings.endStart + 8,
+      config.timings.endStart + 7,
       time,
     );
     const context = this.context;
@@ -778,91 +1214,90 @@ export class Scene {
       const nearEdge = 1 - smoothstep(0.02, 0.12, Math.min(cyclingY, 1 - cyclingY));
       context.globalAlpha =
         mote.alpha * (0.22 + endness * 0.62) * (1 - nearEdge);
-      context.fillStyle =
-        config.palette[mote.color] || config.palette.ivory;
-      context.beginPath();
-      context.arc(x, y, mote.size * (0.8 + endness * 0.85), 0, TAU);
-      context.fill();
+      const size = mote.size * (1.1 + endness * 1.3);
+      context.drawImage(
+        this.dots[mote.color],
+        x - size,
+        y - size,
+        size * 2,
+        size * 2,
+      );
     }
     context.restore();
   }
 
   #drawReduced(time) {
     if (this.reducedAlpha <= 0.001) return;
+    const alpha = this.reducedAlpha;
+    const state = { presence: alpha, bloomP: 1, yaw: 0.24, scale: 1 };
+    this.roseFrame = computeRoseFrame(this.rose, {
+      cx: this.cx,
+      cy: this.cy,
+      R: this.R,
+      pitch: config.rose.cameraPitch,
+      yaw: state.yaw,
+      distance: config.rose.cameraDistance,
+      zPivot: config.rose.zPivot,
+      bloomP: 1,
+      scale: 1,
+    });
+
+    this.#drawGlow(time, { presence: alpha, bloomP: 1 });
+    this.#drawRose(time, state);
+
     const context = this.context;
-    this.#drawGlow(30);
     context.save();
-    context.globalCompositeOperation = "source-over";
     for (const word of this.words) {
       if (!word.target) continue;
-      const point = targetPositionAtBloom(word.target, 1);
-      const x = this.cx + point.x;
-      const y = this.cy + point.y;
+      if (!word.special && !word.target.ambient) continue;
+      samplePetalPoint(
+        this.rose,
+        word.target.petalIndex,
+        word.target.u,
+        word.target.v,
+        this.seat,
+      );
+      samplePetalPoint(
+        this.rose,
+        word.target.petalIndex,
+        Math.min(1, word.target.u + 0.05),
+        word.target.v,
+        this.seatNext,
+      );
       context.save();
-      context.translate(x, y);
-      context.rotate(readableAngle(point.angle));
+      context.translate(this.seat[0], this.seat[1]);
+      context.rotate(
+        word.special
+          ? word.target.readAngle ?? 0
+          : readableAngle(
+              Math.atan2(
+                this.seatNext[1] - this.seat[1],
+                this.seatNext[0] - this.seat[0],
+              ),
+            ),
+      );
       this.#paintWord(
         word,
         word.special ? "gold" : word.target.color,
-        roseAlpha(word, word.target, 1, 1) * this.reducedAlpha,
-        word.targetSize,
+        roseAlpha(word, word.target, 1) * alpha,
+        word.targetSize * this.seat[3],
+        word.special,
       );
       context.restore();
     }
     context.restore();
-    context.save();
-    context.globalCompositeOperation = "lighter";
-    context.globalAlpha = 0.2 * this.reducedAlpha;
-    context.fillStyle = config.palette.gold;
-    for (const mote of this.motes.slice(0, 14)) {
-      const x = mote.nx * this.width + Math.sin(time * 0.05 + mote.phase) * 20;
-      const y = mote.ny * this.height;
-      context.beginPath();
-      context.arc(x, y, mote.size * 0.8, 0, TAU);
-      context.fill();
-    }
-    context.restore();
+
+    this.#drawMotes(time);
   }
 }
 
-function seedWordSpecials() {
-  const wanted = [];
-  for (const id of config.featuredPhrases) {
-    wanted.push(id, id);
-  }
-  return wanted;
-}
-
-function pickSpecialTargets(targets, count, rng) {
-  if (count <= 0) return [];
-  const pool = targets.filter(
-    (target) =>
-      !target.core &&
-      target.layerIndex >= Math.max(2, config.rose.layers.length - 3) &&
-      target.radiusNorm > 0.48,
-  );
-  if (pool.length < count) {
-    pool.push(...targets.filter((target) => !pool.includes(target)).slice(0, count));
-  }
-  return shuffle(pool, rng).slice(0, count);
-}
-
-function layerBloomAmount(time, layerIndex, bloomStart, bloomEnd) {
-  if (time <= bloomStart) return 0;
-  const start = bloomStart + layerIndex * 0.86;
-  const end = bloomEnd - (5 - Math.min(5, layerIndex)) * 0.06;
-  if (time >= end) return 1;
-  return easeInOutSine(clamp((time - start) / Math.max(0.1, end - start), 0, 1));
-}
-
-function layerPresence(target, bloomP = 1) {
-  return lerp(target.budPresence ?? 0.25, 1, clamp(bloomP, 0, 1));
-}
-
-function roseAlpha(word, target, bloomP = 1, presence = 1) {
-  const base = 0.38 + target.layerNorm * 0.24 + word.alphaJitter * 0.12;
+function roseAlpha(word, target, bloomP = 1) {
+  const base = 0.4 + target.petalT * 0.3 + word.alphaJitter * 0.12;
   const finalAlpha = word.special
     ? config.words.featuredAlpha
-    : Math.min(0.82, base);
-  return finalAlpha * presence;
+    : Math.min(0.82, base) * (target.ambient ? 0.62 : 1);
+  // In the bud the inner petals hide one another, so their words wait in
+  // shadow until the flower opens.
+  const budFade = lerp(0.5 + target.petalT * 0.5, 1, clamp(bloomP, 0, 1));
+  return finalAlpha * budFade;
 }

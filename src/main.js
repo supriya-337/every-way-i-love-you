@@ -138,7 +138,7 @@ function buildTimeline() {
   if (reduced) {
     // No drift, no bloom, no whirl: the finished rose fades up, holds, then
     // hands over to the words. Short enough to sit through politely.
-    endStartTime = 17;
+    endStartTime = 16.2;
     const firstLine = endStartTime + 0.4;
     replayAtTime = firstLine + REDUCED_END_OFFSETS[REDUCED_END_OFFSETS.length - 1];
     master = gsap.timeline({

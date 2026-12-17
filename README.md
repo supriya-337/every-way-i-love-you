@@ -2,10 +2,12 @@
 
 A quiet, cinematic second-anniversary piece. A hundred and sixty-three ways to
 say “I love you”, from twenty-nine writing systems, drift across a dark room,
-gather into a closed rosebud, bloom into a rose made of type, then whirl away
-into dust and leave a short serif message, a date, and a live countdown.
+gather into a closed rosebud, bloom into a layered three-dimensional rose, then
+whirl away into dust and leave a short serif message, a date, and a live
+countdown. Ten gold “I love you”s and ten gold “मुझे तुमसे प्यार है”s land
+upright on the front petals while the rose is open, so she can read every one.
 
-One full-screen Canvas 2D artwork, one GSAP master timeline (~70 seconds), no
+One full-screen Canvas 2D artwork, one GSAP master timeline (50 seconds), no
 UI framework, no WebGL, and no runtime dependency besides GSAP.
 
 ## Run it locally
@@ -27,14 +29,15 @@ tested.
 
 Everything adjustable lives in [`src/config.js`](src/config.js). The shipped
 defaults are already personalised: the message addresses **madam sahiba**
-(Supriya Mandal), the date is **18 December 2024**, and the languages of home
-(English, Odia, Hindi, Bengali, Sanskrit, Punjabi) glow gold.
+(Supriya Mandal), the date is **18 December 2024**, and ten gold copies each of
+“I love you” (English) and “मुझे तुमसे प्यार है” (Hindi) are seated on the front
+petals.
 
 | What | Where |
 | --- | --- |
 | The message, date, and replay label | `ending.line1`, `ending.line2`, `ending.date`, `ending.replay` |
 | The anniversary counter | `anniversary` (month, day, start year, IST offset, labels) |
-| The phrases that glow gold | `featuredPhrases` (use any `id` from `PHRASES`) |
+| The phrases that glow gold, and how many copies of each | `featuredPhrases`, `words.featuredCount` (use any `id` from `PHRASES`) |
 | Page title, meta description, OG copy | `title`, `description` (and the matching tags in `index.html`) |
 | Gate wording | `gate.line`, `gate.preparationLine`, `gate.noteLabel` |
 | Phase timings | `timings` |
@@ -102,12 +105,12 @@ drift before the word count multiplies.
 | Parameter | Effect |
 | --- | --- |
 | `?skip` | Bypass the gate and land on the finished end card, silently |
-| `?t=44` | Start the timeline at 44 seconds and keep playing |
-| `?t=44&pause` | Hold the frame at 44 seconds (for screenshots or inspection) |
+| `?t=27` | Start the timeline at 27 seconds and keep playing |
+| `?t=27&pause` | Hold the frame at 27 seconds, the full bloom (for screenshots or inspection) |
 | `?t=abc` | Not a number, so the gate plays as normal |
 
 `t` is clamped to the timeline. These are handy for checking a specific frame
-without waiting a minute. `?t=63` plays on into the finished end card.
+without waiting a minute. `?t=45` plays on into the finished end card.
 
 ## How it works
 
@@ -117,13 +120,18 @@ without waiting a minute. `?t=63` plays on into the finished end card.
 - **`src/scene.js`** draws one frame per tick: a low glow, a barely-there petal
   wash, whirl dust, the words, and ambient motes. The words are pre-rendered
   sprites, not `fillText` calls per frame.
-- **`src/rose.js`** generates the rose targets. Six petal layers use rhodonea
-  curves (`k = 3`, `2`, and `5/3`, with `5/3` needing three turns) lifted by an
-  `offset` so they become rings of petals instead of one collapsed spirograph.
-  Words are sampled along arc length for the edges and inside the petals for
-  body, then rotated to each petal's tangent and flipped so none are upside
-  down. For the closed bud, the same words fold onto concentric egg-shaped
-  wraps; only a share of each layer stays lit so the bud reads as a bud.
+- **`src/rose.js`** builds a procedural 3D rose: 48 petals (36 on phones)
+  placed by the golden angle, each a cupped, rounded sheet sampled on a
+  `(u, v)` grid, projected through a shallow perspective camera and painted
+  back to front. The camera starts almost level with the closed bud and rises
+  as the flower opens, so the spiral heart turns up toward the viewer; petals
+  unfurl from the outside in. While closed, each petal lies on the surface of
+  an egg and wraps around it, which is what makes the bud a smooth rounded
+  bud instead of a cone. Word seats are sampled on the petal surfaces, rotated
+  to the petal tangent (and kept upright so nothing is upside down). The
+  featured declarations are seated separately by `#pickSpecialSeats` in
+  `scene.js`: front-facing petals only, measured at full bloom, upright, and
+  greedily de-overlapped.
 - **`src/sprites.js`** renders each phrase once per colour role into an
   offscreen canvas at 2x, sized from real text metrics — 815 sprites for 163
   phrases, all painted behind the gate before `tap to begin` appears (about two
@@ -138,16 +146,16 @@ without waiting a minute. `?t=63` plays on into the finished end card.
 
 ### Timeline
 
-The normal timeline is 70 seconds. The labels are added from `config.timings`:
+The normal timeline is 50 seconds. The labels are added from `config.timings`:
 
 | Label | Default time | What happens |
 | --- | --- | --- |
 | `drift` | 0 s | All 163 phrases fade in by ~6 s, then multiply toward 460 (desktop), 360 (tablet), or 280 (mobile) words |
-| `gather` | 12 s | Words curve in toward the centre along individual arcs and settle with a brief shimmer |
-| `rose` | 26 s | Closed bud held until 32 s; the bud is woven from concentric wraps of script |
-| `bloom` | 32 s | Layers open from the inside out, finishing at 43 s; the full rose is held until 45.5 s |
-| `whirl` | 45.5 s | Words spiral outward, shrink, and dissolve into dust |
-| `end` | 58 s | Dust settles; message, date, counter, and replay fade in from 59.6 s |
+| `gather` | 7.5 s | The ambient words curve in toward the centre and form a closed, rounded bud by 14.5 s |
+| `rose` | 14.5 s | Closed bud held until 18 s; the gold declarations stay drifting |
+| `bloom` | 18 s | Petals open from the outside in until 25.6 s while the 20 gold phrases land upright on the front petals; full rose held until 29.5 s |
+| `whirl` | 29.5 s | Words spiral outward, shrink, and dissolve into dust by 36.5 s |
+| `end` | 38 s | Dust settles; message, date, counter, and replay fade in from 39.2 s, last at 43.5 s |
 
 The end-card fade-in times are `timings.line1At`, `line2At`, `dateAt`,
 `countAt`, and `replayAt`, so you can retime them without touching `main.js`.
@@ -155,8 +163,8 @@ The end-card fade-in times are `timings.line1At`, `line2At`, `dateAt`,
 ### Behaviour worth knowing
 
 - **Reduced motion:** with `prefers-reduced-motion: reduce`, the drift, bloom,
-  and whirl are skipped. The finished rose fades up, holds, and hands over to
-  the end card in about 24 seconds.
+  and whirl are skipped. The finished 3D rose fades up with the gold phrases
+  upright on it, holds, and hands over to the end card in about 22.5 seconds.
 - **Resolution:** the canvas backing store is capped at device pixel ratio 2,
   so a 3x phone does not pay for a 3x canvas.
 - **Low frame rate:** if the rolling frame time stays above ~20 ms for over two
@@ -181,7 +189,7 @@ src/
   config.js         every tunable, all 163 phrases, script fonts
   countdown.js      IST anniversary counter maths and formatting
   scene.js          Canvas 2D renderer
-  rose.js           rose geometry, bud wraps, bloom interpolation
+  rose.js           3D petal model, bud egg surface, projection, word seats
   sprites.js        pre-rendered word sprites
   fonts.js          subset font loading and tofu guard
   audio.js          /music.mp3 with generative pad fallback
@@ -194,7 +202,7 @@ public/
 vercel.json         static caching headers for mp3, woff2, svg, jpg
 ```
 
-`og.jpg` can be regenerated any time by opening `?t=44.6&pause` in a
+`og.jpg` can be regenerated any time by opening `?t=27&pause` in a
 1200x630 viewport and capturing the canvas (the chrome hidden). The Open Graph
 URLs in `index.html` point at the live site
 (`https://madam-ji-18.vercel.app/og.jpg`); if you move to a custom domain,
