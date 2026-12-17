@@ -38,6 +38,13 @@ function hexToRgba(hex, alpha) {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
+// Deterministic 0..1 noise from an integer key, used to vary the ink and
+// weight of each word inside a petal without touching the seeded RNG per frame.
+function hash01(n) {
+  const value = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+  return value - Math.floor(value);
+}
+
 function shuffle(array, rng) {
   const copy = array.slice();
   for (let i = copy.length - 1; i > 0; i -= 1) {
@@ -94,6 +101,8 @@ export class Scene {
     this.seat = new Float64Array(4);
     this.seatNext = new Float64Array(4);
     this.seatPrev = new Float64Array(4);
+    this.seatLeft = new Float64Array(4);
+    this.seatRight = new Float64Array(4);
     this.seatInfo = { x: 0, y: 0, scale: 1, angle: 0 };
     this.haloCache = new Map();
   }
@@ -774,6 +783,92 @@ export class Scene {
     context.closePath();
   }
 
+  /**
+   * Builds the two "ink" sheets the rose is written with: rows of every phrase
+   * in the piece, one deep (crimson and rose) for shadowed petals and one
+   * bright (rose, blush, ivory, a little gold) for lit petals. Each canvas is
+   * larger than any single petal, so a petal is just a clipped crop of it.
+   */
+  #makeInk() {
+    const fontPx = 26;
+    const rowStep = 34;
+    const gap = 10;
+    const pad = 8;
+    const width = 860;
+    const dpr = 2;
+    const base = config.words.spriteBaseSize;
+    const phrases = this.availablePhrases;
+    const phraseCount = phrases.length;
+
+    const paintSheet = (variant) => {
+      // Lay out rows until every phrase in the piece has been written at least
+      // once, then size the sheet to the rows actually used.
+      const draws = [];
+      let step = 0;
+      let row = 0;
+      while (step < phraseCount || row < 8) {
+        let x = pad - row * 37 - (variant === "bright" ? 50 : 0);
+        while (x < width) {
+          const phrase = phrases[step % phraseCount];
+          step += 1;
+          const jitter = hash01(
+            step * 13 + row * 7 + (variant === "bright" ? 500 : 0),
+          );
+          let role = "crimson";
+          let inkAlpha = 0.86;
+          if (variant === "deep") {
+            role = jitter < 0.6 ? "crimson" : "rose";
+            inkAlpha = 0.72 + jitter * 0.24;
+          } else if (jitter < 0.09) {
+            role = "gold";
+            inkAlpha = 0.95;
+          } else if (jitter < 0.3) {
+            role = "ivory";
+            inkAlpha = 0.95;
+          } else if (jitter < 0.68) {
+            role = "blush";
+            inkAlpha = 0.94;
+          } else {
+            role = "rose";
+            inkAlpha = 0.92;
+          }
+          const sprite = this.sprites.get(phrase, role);
+          const scale = fontPx / base;
+          const sw = sprite.width * scale;
+          const sh = sprite.height * scale;
+          draws.push({
+            sprite,
+            x,
+            y: row * rowStep + (rowStep - sh) / 2,
+            sw,
+            sh,
+            inkAlpha,
+          });
+          x += sw + gap;
+        }
+        row += 1;
+      }
+      const height = row * rowStep;
+      const canvas = document.createElement("canvas");
+      canvas.width = width * dpr;
+      canvas.height = height * dpr;
+      const g = canvas.getContext("2d");
+      g.scale(dpr, dpr);
+      for (let i = 0; i < draws.length; i += 1) {
+        const d = draws[i];
+        g.globalAlpha = d.inkAlpha;
+        g.drawImage(d.sprite.image, d.x, d.y, d.sw, d.sh);
+      }
+      return { canvas, width, height };
+    };
+
+    this.ink = {
+      fontPx,
+      deep: paintSheet("deep"),
+      bright: paintSheet("bright"),
+    };
+  }
+
   #paintPetal(frame, presence) {
     const context = this.context;
     const petal = frame.petal;
@@ -784,11 +879,10 @@ export class Scene {
 
     this.#tracePetal(outX, outY);
 
-    // One gradient carries the whole petal: velvet at the throat, colour
-    // through the body, warm along the rim. The ramp leans across the petal
-    // from the lit upper-left towards the shaded lower-right, which reads as a
-    // curved sheet without a second fill.
-    context.globalAlpha = alpha;
+    // 1. A dark velvet bed beneath the writing. It is not the petal: it only
+    //    gives the flower its silhouette and lets front petals hide the ones
+    //    behind. The petal itself is the rows of words drawn on top.
+    context.globalAlpha = alpha * 0.92;
     const lean = 0.34;
     const fill = context.createLinearGradient(
       frame.baseX + (frame.rightX - frame.leftX) * lean,
@@ -798,23 +892,105 @@ export class Scene {
     );
     for (let s = 0; s < petal.stops.length; s += 1) {
       const [position, rgb] = petal.stops[s];
+      const bed = 0.16 + position * 0.2;
       fill.addColorStop(
         position,
-        `rgb(${Math.round(rgb[0] * shade)}, ${Math.round(
-          rgb[1] * shade,
-        )}, ${Math.round(rgb[2] * shade)})`,
+        `rgb(${Math.round(rgb[0] * shade * bed)}, ${Math.round(
+          rgb[1] * shade * bed,
+        )}, ${Math.round(rgb[2] * shade * bed)})`,
       );
     }
     context.fillStyle = fill;
     context.fill();
 
-    const width = Math.max(
-      0.45,
-      frame.tipScale * this.R * 0.0032,
+    // 2. The petal is written: the sheet is filled with rows of the phrases,
+    //    printed along the petal from its claw to its tip and clipped by the
+    //    petal outline, the way ASCII art is clipped by its shape. Shadowed
+    //    petals are inked in deep crimson and rose; lit petals in rose, blush,
+    //    ivory and a little gold. The ink lives in two small textures built
+    //    once, so writing a petal costs a single clipped blit.
+    if (!this.ink) this.#makeInk();
+    const ink = this.ink;
+    const lengthPx = Math.hypot(
+      frame.tipX - frame.baseX,
+      frame.tipY - frame.baseY,
     );
+    const halfWidth =
+      Math.hypot(frame.rightX - frame.leftX, frame.rightY - frame.leftY) * 0.5;
+    const furled = frame.open < 0.5;
+    const rowFont = clamp(
+      this.baseSize * frame.tipScale * (furled ? 1.2 : 1.65),
+      8,
+      42,
+    );
+    const inkScale = rowFont / ink.fontPx;
+    const sheet = shade > 0.76 ? ink.bright : ink.deep;
+    const axis = Math.atan2(frame.tipY - frame.baseY, frame.tipX - frame.baseX);
+    // In the bud each petal is tall and narrow, so the lines run across it and
+    // stack up its length. Open petals carry their lines along their length.
+    const spanX = furled ? halfWidth * 2.7 + rowFont : lengthPx * 1.16 + rowFont * 2;
+    const spanY = furled ? lengthPx * 1.08 + rowFont * 1.4 : halfWidth * 2.5 + rowFont * 2.2;
+    const srcW = Math.min(sheet.width, spanX / inkScale);
+    const srcH = Math.min(sheet.height, spanY / inkScale);
+    const ox = Math.max(0, sheet.width - srcW) * hash01(petal.index * 7.3 + 0.5);
+    const oy = Math.max(0, sheet.height - srcH) * hash01(petal.index * 3.1 + 1.7);
+    const destW = srcW * inkScale;
+    const destH = srcH * inkScale;
 
-    // Rim light along the top edge, soft and warm, strongest where the petal
-    // catches the key light.
+    context.save();
+    this.#tracePetal(outX, outY);
+    context.clip();
+    context.globalAlpha = alpha * clamp(0.45 + shade * 0.6, 0.4, 1);
+    context.translate(frame.baseX, frame.baseY);
+    if (furled) {
+      context.rotate(axis + Math.PI / 2);
+      context.drawImage(
+        sheet.canvas,
+        ox,
+        oy,
+        srcW,
+        srcH,
+        -destW / 2,
+        -destH + rowFont * 0.8,
+        destW,
+        destH,
+      );
+    } else {
+      context.rotate(axis);
+      context.drawImage(
+        sheet.canvas,
+        ox,
+        oy,
+        srcW,
+        srcH,
+        -lengthPx * 0.06,
+        -destH / 2,
+        destW,
+        destH,
+      );
+    }
+    context.restore();
+
+    // 3. The throat of the petal falls into shadow, which gives the written
+    //    sheet its depth.
+    const throat = context.createLinearGradient(
+      frame.baseX,
+      frame.baseY,
+      frame.tipX,
+      frame.tipY,
+    );
+    throat.addColorStop(0, `rgba(8, 1, 4, ${0.82 * alpha})`);
+    throat.addColorStop(0.4, `rgba(8, 1, 4, ${0.34 * alpha})`);
+    throat.addColorStop(0.78, "rgba(8, 1, 4, 0)");
+    throat.addColorStop(1, `rgba(8, 1, 4, ${0.12 * alpha})`);
+    this.#tracePetal(outX, outY);
+    context.globalAlpha = 1;
+    context.fillStyle = throat;
+    context.fill();
+
+    // 4. Rim light along the top edge, soft and warm, strongest where the
+    //    petal catches the key light.
+    const width = Math.max(0.45, frame.tipScale * this.R * 0.0032);
     const rimAlpha =
       alpha *
       clamp((shade - 0.42) * 1.05, 0.2, 0.82) *
@@ -1082,19 +1258,42 @@ export class Scene {
       // brightest petals. It is baked once, so drawing it is just one blit.
       let bed = this.haloCache.get(word.phrase.id);
       if (!bed) {
+        const glyph = document.createElement("canvas");
+        glyph.width = sprite.image.width;
+        glyph.height = sprite.image.height;
+        const gx = glyph.getContext("2d");
+        gx.drawImage(sprite.image, 0, 0);
+        gx.globalCompositeOperation = "source-in";
+        gx.fillStyle = "rgba(12, 1, 5, 0.96)";
+        gx.fillRect(0, 0, glyph.width, glyph.height);
+
+        const pad = Math.max(6, Math.round(sprite.image.height * 0.22));
         const canvas = document.createElement("canvas");
-        canvas.width = sprite.image.width;
-        canvas.height = sprite.image.height;
+        canvas.width = glyph.width + pad * 2;
+        canvas.height = glyph.height + pad * 2;
         const g = canvas.getContext("2d");
-        g.drawImage(sprite.image, 0, 0);
-        g.globalCompositeOperation = "source-in";
-        g.fillStyle = "rgba(16, 1, 6, 0.92)";
-        g.fillRect(0, 0, canvas.width, canvas.height);
-        bed = canvas;
+        g.shadowColor = "rgba(9, 1, 4, 0.98)";
+        g.shadowBlur = pad * 1.7;
+        g.drawImage(glyph, pad, pad);
+        g.shadowBlur = pad * 0.7;
+        g.drawImage(glyph, pad, pad);
+        g.shadowColor = "transparent";
+        g.shadowBlur = 0;
+        g.drawImage(glyph, pad, pad);
+        const dpr = sprite.image.width / Math.max(1, sprite.width);
+        bed = { canvas, pad: pad / dpr };
         this.haloCache.set(word.phrase.id, bed);
       }
-      context.globalAlpha = a * 0.85;
-      context.drawImage(bed, -width / 2, -height / 2, width, height);
+      const padWidth = (sprite.width + bed.pad * 2) * scale;
+      const padHeight = (sprite.height + bed.pad * 2) * scale;
+      context.globalAlpha = a * 0.95;
+      context.drawImage(
+        bed.canvas,
+        -padWidth / 2,
+        -padHeight / 2,
+        padWidth,
+        padHeight,
+      );
     }
     context.globalAlpha = a;
     context.drawImage(sprite.image, -width / 2, -height / 2, width, height);

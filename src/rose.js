@@ -448,7 +448,9 @@ export function buildRoseTargets({ count, rose, rng }) {
         color,
         // Only a sparse scatter stays written on the opened flower; the rest
         // of the words are absorbed into the petals and return in the whirl.
-        ambient: rng() < 0.022,
+        // The rose is made of type now, so no extra loose words need to rest on
+    // its petals; the featured declarations are placed separately.
+    ambient: rng() < 0.0000001,
         sizeFactor:
           lerp(0.74, 1.08, Math.pow(petal.t, 0.7)) * (0.9 + rng() * 0.2),
         alphaJitter: rng(),

@@ -2,10 +2,12 @@
 
 A quiet, cinematic second-anniversary piece. A hundred and sixty-three ways to
 say “I love you”, from twenty-nine writing systems, drift across a dark room,
-gather into a closed rosebud, bloom into a layered three-dimensional rose, then
-whirl away into dust and leave a short serif message, a date, and a live
-countdown. Ten gold “I love you”s and ten gold “मुझे तुमसे प्यार है”s land
-upright on the front petals while the rose is open, so she can read every one.
+gather into a closed rosebud, bloom into a layered three-dimensional rose made
+entirely of sentences — every petal is written with the phrases and clipped by
+its outline, like ASCII art — then whirl away into dust and leave a short serif
+message, a date, and a live countdown. Ten gold “I love you”s and ten gold
+“मुझे तुमसे प्यार है”s land upright on the front petals while the rose is open,
+so she can read every one.
 
 One full-screen Canvas 2D artwork, one GSAP master timeline (50 seconds), no
 UI framework, no WebGL, and no runtime dependency besides GSAP.
@@ -127,11 +129,20 @@ without waiting a minute. `?t=45` plays on into the finished end card.
   as the flower opens, so the spiral heart turns up toward the viewer; petals
   unfurl from the outside in. While closed, each petal lies on the surface of
   an egg and wraps around it, which is what makes the bud a smooth rounded
-  bud instead of a cone. Word seats are sampled on the petal surfaces, rotated
-  to the petal tangent (and kept upright so nothing is upside down). The
-  featured declarations are seated separately by `#pickSpecialSeats` in
-  `scene.js`: front-facing petals only, measured at full bloom, upright, and
-  greedily de-overlapped.
+  bud instead of a cone.
+- **The rose is written, not filled.** There is no solid petal colour: under a
+  thin dark velvet bed (only for silhouette and occlusion), each petal is a
+  clipped crop of a typographic “ink” sheet that holds **every one of the 163
+  phrases** in rows, printed along the open petal (or across the narrow furled
+  petal in the bud) and cut off by the petal outline like ASCII art. Shadowed
+  petals take a deep crimson/rose sheet, lit petals a brighter rose, blush,
+  ivory and occasional gold sheet, and a throat shadow gives each sheet its
+  depth. So from a distance the flower reads as a red rose, and up close it is
+  nothing but sentences.
+- **The 20 featured declarations** (ten “I love you”, ten “मुझे तुमसे प्यार है”)
+  are seated separately by `#pickSpecialSeats` in `scene.js`: front-facing
+  petals only, measured at full bloom, upright, over a soft dark halo bed, and
+  greedily de-overlapped so they stay readable on top of the written petals.
 - **`src/sprites.js`** renders each phrase once per colour role into an
   offscreen canvas at 2x, sized from real text metrics — 815 sprites for 163
   phrases, all painted behind the gate before `tap to begin` appears (about two
