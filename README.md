@@ -130,23 +130,25 @@ without waiting a minute. `?t=45` plays on into the finished end card.
   unfurl from the outside in. While closed, each petal lies on the surface of
   an egg and wraps around it, which is what makes the bud a smooth rounded
   bud instead of a cone.
-- **The rose is written, not filled.** There is no solid petal colour: under a
-  thin dark velvet bed (only for silhouette and occlusion), each petal is a
-  clipped crop of a typographic “ink” sheet that holds **every one of the 163
-  phrases** in rows, printed along the open petal (or across the narrow furled
-  petal in the bud) and cut off by the petal outline like ASCII art. Shadowed
-  petals take a deep crimson/rose sheet, lit petals a brighter rose, blush,
-  ivory and occasional gold sheet, and a throat shadow gives each sheet its
-  depth. So from a distance the flower reads as a red rose, and up close it is
-  nothing but sentences.
+- **The rose is written, not filled.** The shaded rose is painted offscreen in
+  `#buildAscii` at five moments of the bloom purely as a colour-and-silhouette
+  source: rows of **all 163 phrases** are written over the whole box in tight,
+  staggered lines, cut to the rose outline, and filled with the rose's own
+  colours and shading. Each snapshot is then laid over a dim (38%) copy of
+  itself, so the gaps between the lines stay deep red velvet instead of black
+  and the petal layers read from a distance. The result is a red rose that,
+  close up, is nothing but sentences — and each frame draws one cached snapshot
+  (cross-faded between two during the bloom), so the animation stays smooth.
 - **The 20 featured declarations** (ten “I love you”, ten “मुझे तुमसे प्यार है”)
   are seated separately by `#pickSpecialSeats` in `scene.js`: front-facing
   petals only, measured at full bloom, upright, over a soft dark halo bed, and
   greedily de-overlapped so they stay readable on top of the written petals.
 - **`src/sprites.js`** renders each phrase once per colour role into an
   offscreen canvas at 2x, sized from real text metrics — 815 sprites for 163
-  phrases, all painted behind the gate before `tap to begin` appears (about two
-  seconds), so nothing is ever drawn lazily mid-animation.
+  phrases, plus a crisp white `mask` sprite per phrase that stencils the
+  typographic rose; all sprites are painted behind the gate before
+  `tap to begin` appears (about two seconds), so nothing is ever drawn lazily
+  mid-animation.
 - **`src/fonts.js`** loads Cormorant Garamond and only the Google Noto subsets
   each script actually needs (via `text=`), waits for them with timeouts, and
   skips any phrase whose glyphs failed to load rather than showing tofu.

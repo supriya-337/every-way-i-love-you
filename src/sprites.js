@@ -45,19 +45,31 @@ export class SpriteBank {
     canvas.width = Math.max(1, width);
     canvas.height = Math.max(1, height);
 
-    const color = config.palette[role] || config.palette.ivory;
+    const color = role === "mask" ? "#ffffff" : config.palette[role] || config.palette.ivory;
     context.font = `${font.weight} ${fontPixels}px ${font.stack}`;
     context.direction = phrase.dir === "rtl" ? "rtl" : "ltr";
     context.textAlign = "center";
     context.textBaseline = "middle";
     context.fillStyle = color;
-    context.shadowColor = color;
-    context.shadowBlur = 4.5 * dpr;
-    context.globalAlpha = 0.94;
-    context.fillText(phrase.text, width / 2, padding + ascent);
-    context.globalAlpha = 0.36;
-    context.shadowBlur = 10 * dpr;
-    context.fillText(phrase.text, width / 2, padding + ascent);
+    if (role === "mask") {
+      // Crisp, slightly boldened glyphs used as the stencil for the
+      // typographic rose; the extra weight keeps the flower vivid once the
+      // letters are filled with petal colour.
+      context.globalAlpha = 1;
+      context.lineJoin = "round";
+      context.lineWidth = 0.9 * dpr;
+      context.strokeStyle = color;
+      context.strokeText(phrase.text, width / 2, padding + ascent);
+      context.fillText(phrase.text, width / 2, padding + ascent);
+    } else {
+      context.shadowColor = color;
+      context.shadowBlur = 4.5 * dpr;
+      context.globalAlpha = 0.94;
+      context.fillText(phrase.text, width / 2, padding + ascent);
+      context.globalAlpha = 0.36;
+      context.shadowBlur = 10 * dpr;
+      context.fillText(phrase.text, width / 2, padding + ascent);
+    }
 
     const sprite = {
       image: canvas,
