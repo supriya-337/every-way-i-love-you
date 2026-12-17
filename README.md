@@ -159,10 +159,19 @@ vercel.json         static caching headers for mp3, woff2, svg, jpg
 ```
 
 `og.jpg` can be regenerated any time by opening `?t=44.6&pause` in a
-1200x630 viewport and capturing the canvas (the chrome hidden). Because Open
-Graph needs absolute URLs on most platforms, update the `og:image` and
-`twitter:image` tags in `index.html` to your full
-`https://your-domain/og.jpg` once the site has an address.
+1200x630 viewport and capturing the canvas (the chrome hidden). The Open Graph
+URLs in `index.html` point at the live site
+(`https://madam-puce.vercel.app/og.jpg`); if you move to a custom domain, update
+`og:url`, `og:image`, `twitter:image`, and the canonical link to match.
+
+## Live
+
+<https://madam-puce.vercel.app/>
+
+That deployment was made with the Vercel CLI against the Vercel account for
+`dikhyantsatpathy@gmail.com`; the repository is
+<https://github.com/supriya-337/every-way-i-love-you>. Auto-deploy on push is
+not connected yet, so after an edit run `vercel deploy --prod`.
 
 ## Deploy to Vercel
 
@@ -179,7 +188,8 @@ functions are needed.
    git push -u origin main
    ```
 
-2. Open [vercel.com/new](https://vercel.com/new) and import that repository.
+2. Open [vercel.com/new](https://vercel.com/new) and import that repository
+   (for this repo: <https://vercel.com/new/import?s=https://github.com/supriya-337/every-way-i-love-you>).
 3. Accept the defaults Vercel detects: framework preset **Vite**, build command
    `npm run build`, output directory `dist`, install command `npm install`.
 4. Click **Deploy**. Every later push to the main branch redeploys
@@ -201,9 +211,8 @@ files plus `vercel.json`.
 - Check the site on a phone with sound on: tap the gate, let the first few
   seconds play, and confirm the speaker control mutes and unmutes.
 - Run `/?skip` to check the end card and the replay button on a real device.
-- Share the link in a chat app once to confirm the OG image resolves; if the
-  preview is blank, replace the relative `/og.jpg` paths with absolute URLs as
-  noted above.
+- Share the link in a chat app once to confirm the OG image resolves; the head
+  tags already use the absolute `https://madam-puce.vercel.app/og.jpg`.
 - To use your own music, put the MP3 at `public/music.mp3`, push, and confirm
   the file loads in the Network tab instead of the pad starting.
 
