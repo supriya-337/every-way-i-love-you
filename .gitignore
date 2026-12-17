@@ -6,3 +6,5 @@ dist
 .impeccable
 *.local
 .DS_Store
+
+.vercel
